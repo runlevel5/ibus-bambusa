@@ -60,7 +60,7 @@ This is a Cargo workspace:
 
 ## Installation
 
-For Fedora 44 or newer:
+For Fedora 45 or newer:
 
 ```sh
 sudo dnf copr enable tle/power
@@ -70,7 +70,7 @@ sudo dnf install ibus-bambusa
 
 ## Building from source
 
-Requires Rust 1.96.0 (pinned via `rust-toolchain.toml`) and IBus. Installing
+Requires Rust 1.100.1 (pinned via `rust-toolchain.toml`) and IBus. Installing
 additionally needs Meson and Ninja.
 
 ### Develop

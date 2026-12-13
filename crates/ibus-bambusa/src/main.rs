@@ -16,18 +16,33 @@ const BUS_NAME: &str = "org.freedesktop.IBus.bambusa";
 const GETTEXT_DOMAIN: &str = "ibus-bambusa";
 const LOCALEDIR: &str = "/usr/share/locale";
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Set up the process locale and the gettext domain.
+///
+/// Must run before any other thread exists: `setlocale` mutates process-global
+/// state, so it has to be called ahead of the tokio runtime starting.
+fn init_i18n() {
+    // SAFETY: called from `main` before the runtime is built, while the process
+    // is still single-threaded, so nothing can read the locale concurrently.
+    unsafe {
+        setlocale(LocaleCategory::LcAll, "");
+    }
+    let _ = bindtextdomain(GETTEXT_DOMAIN, LOCALEDIR);
+    let _ = bind_textdomain_codeset(GETTEXT_DOMAIN, "UTF-8");
+    let _ = textdomain(GETTEXT_DOMAIN);
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|arg| arg == "--version") {
         println!(env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
-    setlocale(LocaleCategory::LcAll, "");
-    let _ = bindtextdomain(GETTEXT_DOMAIN, LOCALEDIR);
-    let _ = bind_textdomain_codeset(GETTEXT_DOMAIN, "UTF-8");
-    let _ = textdomain(GETTEXT_DOMAIN);
+    init_i18n();
+    run()
+}
 
+#[tokio::main]
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
 
     let connection = address::connect().await?;
