@@ -30,7 +30,11 @@ const GETTEXT_DOMAIN: &str = "ibus-bambusa";
 const LOCALEDIR: &str = "/usr/share/locale";
 
 fn init_i18n() {
-    setlocale(LocaleCategory::LcAll, "");
+    // SAFETY: called first thing in `main`, before GTK or anything else has
+    // spawned a thread, so nothing can read the locale concurrently.
+    unsafe {
+        setlocale(LocaleCategory::LcAll, "");
+    }
     let _ = bindtextdomain(GETTEXT_DOMAIN, LOCALEDIR);
     let _ = bind_textdomain_codeset(GETTEXT_DOMAIN, "UTF-8");
     let _ = textdomain(GETTEXT_DOMAIN);

@@ -9,7 +9,7 @@
 use tokio::sync::{mpsc, oneshot};
 use zbus::Connection;
 use zbus::object_server::SignalEmitter;
-use zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::wire::{OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::consts::PREEDIT_COMMIT;
 use crate::handler::{Action, EngineHandler};
@@ -218,12 +218,11 @@ impl EngineInterface {
     }
 }
 
-fn variant_text(value: Value<'_>) -> String {
-    OwnedValue::try_from(value)
+fn variant_text(value: Variant<'_>) -> String {
+    OwnedVariant::try_from(value)
         .ok()
         .and_then(|owned| IBusText::try_from(owned).ok())
-        .map(|t| t.text)
-        .unwrap_or_default()
+        .map_or_default(|t| t.text)
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine")]
@@ -266,7 +265,7 @@ impl EngineInterface {
         self.send(Cmd::Disable).await;
     }
 
-    async fn set_surrounding_text(&self, text: Value<'_>, cursor_index: u32, anchor_pos: u32) {
+    async fn set_surrounding_text(&self, text: Variant<'_>, cursor_index: u32, anchor_pos: u32) {
         self.send(Cmd::SetSurroundingText {
             text: variant_text(text),
             cursor: cursor_index,
@@ -315,12 +314,12 @@ impl EngineInterface {
     }
 
     #[zbus(signal)]
-    async fn commit_text(emitter: &SignalEmitter<'_>, text: Value<'_>) -> zbus::Result<()>;
+    async fn commit_text(emitter: &SignalEmitter<'_>, text: Variant<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_preedit_text(
         emitter: &SignalEmitter<'_>,
-        text: Value<'_>,
+        text: Variant<'_>,
         cursor_pos: u32,
         visible: bool,
         mode: u32,
@@ -335,7 +334,7 @@ impl EngineInterface {
     #[zbus(signal)]
     async fn update_auxiliary_text(
         emitter: &SignalEmitter<'_>,
-        text: Value<'_>,
+        text: Variant<'_>,
         visible: bool,
     ) -> zbus::Result<()>;
 
@@ -345,7 +344,7 @@ impl EngineInterface {
     #[zbus(signal)]
     async fn update_lookup_table(
         emitter: &SignalEmitter<'_>,
-        table: Value<'_>,
+        table: Variant<'_>,
         visible: bool,
     ) -> zbus::Result<()>;
 
@@ -353,11 +352,13 @@ impl EngineInterface {
     async fn hide_lookup_table(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn register_properties(emitter: &SignalEmitter<'_>, props: Value<'_>)
-    -> zbus::Result<()>;
+    async fn register_properties(
+        emitter: &SignalEmitter<'_>,
+        props: Variant<'_>,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn update_property(emitter: &SignalEmitter<'_>, prop: Value<'_>) -> zbus::Result<()>;
+    async fn update_property(emitter: &SignalEmitter<'_>, prop: Variant<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn forward_key_event(

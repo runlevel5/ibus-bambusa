@@ -4,12 +4,13 @@
 //! handler, serves a new [`EngineInterface`] at a unique object path, and
 //! spawns its actor.
 
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use zbus::object_server::SignalEmitter;
+use zbus::wire::OwnedObjectPath;
 use zbus::{Connection, ObjectServer, fdo, interface};
-use zvariant::OwnedObjectPath;
 
 use crate::engine::EngineInterface;
 use crate::handler::EngineHandler;
@@ -21,17 +22,6 @@ type HandlerBuilder = Box<dyn Fn(&str) -> Box<dyn EngineHandler> + Send + Sync>;
 /// backstop so a hostile same-user caller can't exhaust tasks and object-server
 /// registrations by looping `CreateEngine` without `Destroy`.
 const MAX_LIVE_ENGINES: usize = 64;
-
-/// Releases one live-engine slot when an engine actor ends. Held by the actor
-/// (see `EngineInterface::new`), so it drops on clean destroy, channel close, or
-/// actor panic alike.
-struct LiveGuard(Arc<AtomicUsize>);
-
-impl Drop for LiveGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
 
 /// Creates engine instances on demand, each with its own handler.
 pub struct Factory {
@@ -71,9 +61,12 @@ impl Factory {
             ));
         }
         // From here `guard` owns the slot: any early return below drops it and
-        // frees the slot; on success it moves into the engine actor, which drops
-        // it when the engine is destroyed.
-        let guard = LiveGuard(self.live.clone());
+        // frees the slot; on success it moves into the engine actor (see
+        // `EngineInterface::new`), which drops it on clean destroy, channel
+        // close, or actor panic alike.
+        let guard = DropGuard::new(self.live.clone(), |live| {
+            live.fetch_sub(1, Ordering::AcqRel);
+        });
 
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let path = OwnedObjectPath::try_from(format!("/org/freedesktop/IBus/Engine/bambusa/{n}"))

@@ -11,20 +11,16 @@ members = [
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 license = "GPL-3.0-or-later"
 authors = ["Trung Lê <8@tle.id.au>"]
 repository = "https://github.com/runlevel5/ibus-bambusa"
-# Fedora RPM packaging lives in-tree but isn't part of the published crate.
-exclude = ["/build", "/build-aux"]
 
 [workspace.dependencies]
 bitflags = "2"
 regex = "1"
-zvariant = "5"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 gio = "0.22"
-gettext-rs = { version = "0.7", features = ["gettext-system"] }
+gettext-rs = { version = ">=0.8, <0.10", features = ["gettext-system"] }

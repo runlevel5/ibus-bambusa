@@ -9,15 +9,11 @@ use ibus_zbus::{EchoHandler, EngineHandler, Factory, address, consts};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let connection = address::connect().await?;
-    connection
-        .request_name("org.freedesktop.IBus.bambusa")
-        .await?;
-
     let factory = Factory::new(|_engine_name| Box::new(EchoHandler) as Box<dyn EngineHandler>);
-    connection
-        .object_server()
-        .at(consts::FACTORY_PATH, factory)
+    let _connection = address::builder()?
+        .serve_at(consts::FACTORY_PATH, factory)
+        .name("org.freedesktop.IBus.bambusa")
+        .build()
         .await?;
 
     println!("echo engine registered; serving the IBus factory…");
