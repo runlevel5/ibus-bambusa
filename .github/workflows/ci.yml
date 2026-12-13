@@ -9,6 +9,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # Fail on any lint warning (rustc, clippy and Cargo's own lints such as
+  # unused dependencies) in every job, not just the Clippy step.
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
   test:

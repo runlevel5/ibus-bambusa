@@ -1,0 +1,5 @@
+# Dependency cooldown: when resolving new versions (`cargo update`, `cargo add`),
+# ignore crate releases published more recently than this, unless Cargo.lock
+# already pins them. Gives the ecosystem time to catch a bad release.
+[registry]
+global-min-publish-age = "7 days"
