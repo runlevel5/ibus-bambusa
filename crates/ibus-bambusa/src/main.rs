@@ -45,17 +45,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
 
-    let connection = address::connect().await?;
-    connection.request_name(BUS_NAME).await?;
-
     let factory = Factory::new(move |engine_name| {
         let mut cfg = config.clone();
         cfg.input_method = engines::method_for_engine(engine_name).to_string();
         Box::new(PreeditHandler::new(cfg)) as Box<dyn EngineHandler>
     });
-    connection
-        .object_server()
-        .at(consts::FACTORY_PATH, factory)
+    // Serve the factory and claim the bus name as part of connecting, so the
+    // factory is already in place when IBus sees the name appear.
+    let _connection = address::builder()?
+        .serve_at(consts::FACTORY_PATH, factory)
+        .name(BUS_NAME)
+        .build()
         .await?;
 
     eprintln!("ibus-bambusa: registered {BUS_NAME}, serving factory");

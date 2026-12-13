@@ -70,15 +70,7 @@ fn config_dir() -> PathBuf {
 }
 
 fn machine_id() -> io::Result<String> {
-    for path in ["/var/lib/dbus/machine-id", "/etc/machine-id"] {
-        if let Ok(id) = fs::read_to_string(path) {
-            return Ok(id.trim().to_string());
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "no machine-id under /var/lib/dbus or /etc",
-    ))
+    zbus::fdo::machine_id().map_err(|e| io::Error::new(io::ErrorKind::NotFound, e.to_string()))
 }
 
 /// Path to the IBus bus-address file for the current Wayland session.
@@ -118,14 +110,18 @@ pub fn ibus_address() -> io::Result<String> {
     })
 }
 
+/// A connection builder for the IBus private bus, using EXTERNAL authentication.
+///
+/// Register the bus name and interfaces on it (`name`, `serve_at`) before
+/// calling `build`, so they are in place the moment the connection goes live.
+pub fn builder() -> Result<connection::Builder<'static>, Error> {
+    let address = ibus_address()?;
+    Ok(connection::Builder::address(address.as_str()).auth_mechanism(AuthMechanism::External))
+}
+
 /// Connect to the IBus private bus using EXTERNAL authentication.
 pub async fn connect() -> Result<Connection, Error> {
-    let address = ibus_address()?;
-    let connection = connection::Builder::address(address.as_str())
-        .auth_mechanism(AuthMechanism::External)
-        .build()
-        .await?;
-    Ok(connection)
+    Ok(builder()?.build().await?)
 }
 
 #[cfg(test)]

@@ -222,8 +222,7 @@ fn variant_text(value: Variant<'_>) -> String {
     OwnedVariant::try_from(value)
         .ok()
         .and_then(|owned| IBusText::try_from(owned).ok())
-        .map(|t| t.text)
-        .unwrap_or_default()
+        .map_or_default(|t| t.text)
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine")]
