@@ -5,11 +5,11 @@ use bambusa_core::{
     BambusaEngine, Mode, encode, has_any_vietnamese_rune, has_any_vietnamese_vowel,
     is_word_break_symbol, parse_input_method,
 };
-use gettextrs::gettext;
 use ibus_zbus::{Action, EngineHandler, IBusPropList, IBusProperty};
 
 use bambusa_config::{Config, IBFlags, InputMode};
 
+use crate::i18n::gettext;
 use crate::keysyms;
 use crate::macros::MacroTable;
 
