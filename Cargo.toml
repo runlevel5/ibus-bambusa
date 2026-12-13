@@ -21,9 +21,8 @@ exclude = ["/build", "/build-aux"]
 [workspace.dependencies]
 bitflags = "2"
 regex = "1"
-zvariant = "5"
 serde = { version = "1", features = ["derive"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 gio = "0.22"
 gettext-rs = { version = "0.9", features = ["gettext-system"] }

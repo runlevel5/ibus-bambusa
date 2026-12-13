@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use zbus::object_server::SignalEmitter;
+use zbus::wire::OwnedObjectPath;
 use zbus::{Connection, ObjectServer, fdo, interface};
-use zvariant::OwnedObjectPath;
 
 use crate::engine::EngineInterface;
 use crate::handler::EngineHandler;

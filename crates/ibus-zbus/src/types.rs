@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use zvariant::{OwnedValue, Type, Value};
+use zbus::wire::{OwnedVariant, Type, Variant};
 
 use crate::consts::{
     ATTR_TYPE_UNDERLINE, ATTR_UNDERLINE_SINGLE, ORIENTATION_SYSTEM, PROP_STATE_CHECKED,
@@ -18,12 +18,12 @@ use crate::consts::{
 };
 
 /// `a{sv}` — the attachments map every IBus object carries.
-type Attachments = HashMap<String, OwnedValue>;
+type Attachments = HashMap<String, OwnedVariant>;
 
 /// Wrap an IBus object as the variant (`v`) IBus expects on the wire.
-fn variant<T: Into<Value<'static>>>(value: T) -> OwnedValue {
-    let value: Value<'static> = value.into();
-    OwnedValue::try_from(value).expect("IBus object converts to an owned variant")
+fn variant<T: Into<Variant<'static>>>(value: T) -> OwnedVariant {
+    let value: Variant<'static> = value.into();
+    OwnedVariant::try_from(value).expect("IBus object converts to an owned variant")
 }
 
 fn empty_attachments() -> Attachments {
@@ -31,7 +31,7 @@ fn empty_attachments() -> Attachments {
 }
 
 /// `IBusAttribute` — a styling run over preedit text. Signature `(sa{sv}uuuu)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusAttribute {
     pub name: String,
     pub attachments: Attachments,
@@ -42,49 +42,49 @@ pub struct IBusAttribute {
 }
 
 /// `IBusAttrList` — a list of attributes. Signature `(sa{sv}av)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusAttrList {
     pub name: String,
     pub attachments: Attachments,
-    pub attributes: Vec<OwnedValue>,
+    pub attributes: Vec<OwnedVariant>,
 }
 
 /// `IBusText` — displayable text plus its attributes. Signature `(sa{sv}sv)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusText {
     pub name: String,
     pub attachments: Attachments,
     pub text: String,
-    pub attr_list: OwnedValue,
+    pub attr_list: OwnedVariant,
 }
 
 /// `IBusProperty` — a property-panel entry. Signature `(sa{sv}suvsvbbuvv)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusProperty {
     pub name: String,
     pub attachments: Attachments,
     pub key: String,
     pub kind: u32,
-    pub label: OwnedValue,
+    pub label: OwnedVariant,
     pub icon: String,
-    pub tooltip: OwnedValue,
+    pub tooltip: OwnedVariant,
     pub sensitive: bool,
     pub visible: bool,
     pub state: u32,
-    pub sub_props: OwnedValue,
-    pub symbol: OwnedValue,
+    pub sub_props: OwnedVariant,
+    pub symbol: OwnedVariant,
 }
 
 /// `IBusPropList` — a list of properties. Signature `(sa{sv}av)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusPropList {
     pub name: String,
     pub attachments: Attachments,
-    pub property_list: Vec<OwnedValue>,
+    pub property_list: Vec<OwnedVariant>,
 }
 
 /// `IBusLookupTable` — candidate list. Signature `(sa{sv}uubbiavav)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusLookupTable {
     pub name: String,
     pub attachments: Attachments,
@@ -93,12 +93,12 @@ pub struct IBusLookupTable {
     pub cursor_visible: bool,
     pub round: bool,
     pub orientation: i32,
-    pub candidates: Vec<OwnedValue>,
-    pub labels: Vec<OwnedValue>,
+    pub candidates: Vec<OwnedVariant>,
+    pub labels: Vec<OwnedVariant>,
 }
 
 /// `IBusComponent` — component registration. Signature `(sa{sv}ssssssssavav)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusComponent {
     pub name: String,
     pub attachments: Attachments,
@@ -110,12 +110,12 @@ pub struct IBusComponent {
     pub homepage: String,
     pub exec: String,
     pub textdomain: String,
-    pub observed_paths: Vec<OwnedValue>,
-    pub engine_list: Vec<OwnedValue>,
+    pub observed_paths: Vec<OwnedVariant>,
+    pub engine_list: Vec<OwnedVariant>,
 }
 
 /// `IBusEngineDesc` — engine descriptor. Signature `(sa{sv}ssssssssusssssss)`.
-#[derive(Debug, Clone, Type, Serialize, Deserialize, Value, OwnedValue)]
+#[derive(Debug, Clone, Type, Serialize, Deserialize, Variant, OwnedVariant)]
 pub struct IBusEngineDesc {
     pub name: String,
     pub attachments: Attachments,

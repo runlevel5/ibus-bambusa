@@ -8,7 +8,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-use zbus::{AuthMechanism, Connection, connection};
+use zbus::Connection;
+use zbus::connection::{self, AuthMechanism};
 
 /// Failure to locate or connect to the IBus bus.
 #[derive(Debug)]
@@ -120,7 +121,7 @@ pub fn ibus_address() -> io::Result<String> {
 /// Connect to the IBus private bus using EXTERNAL authentication.
 pub async fn connect() -> Result<Connection, Error> {
     let address = ibus_address()?;
-    let connection = connection::Builder::address(address.as_str())?
+    let connection = connection::Builder::address(address.as_str())
         .auth_mechanism(AuthMechanism::External)
         .build()
         .await?;
