@@ -2,8 +2,8 @@
 //!
 //! The frontend says where the word list lives; it is loaded lazily on first
 //! lookup (so the cost is only paid when dictionary checking is actually
-//! enabled). A missing file yields an empty set, in which case dictionary
-//! checks simply never match.
+//! enabled). A missing file yields an empty set, which a session treats as
+//! having no dictionary at all rather than rejecting every word.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -47,6 +47,12 @@ impl Dictionary {
         self.words.get_or_init(|| self.load()).contains(word)
     }
 
+    /// Whether there are no words at all (nothing was given, or the file
+    /// could not be read).
+    pub fn is_empty(&self) -> bool {
+        self.words.get_or_init(|| self.load()).is_empty()
+    }
+
     fn load(&self) -> HashSet<String> {
         self.path
             .as_ref()
@@ -69,7 +75,10 @@ mod tests {
     #[test]
     fn empty_and_missing_files_never_match() {
         assert!(!Dictionary::empty().contains("việt"));
-        assert!(!Dictionary::from_path("/nonexistent/bambusa.dict").contains("việt"));
+        assert!(Dictionary::empty().is_empty());
+        let missing = Dictionary::from_path("/nonexistent/bambusa.dict");
+        assert!(!missing.contains("việt"));
+        assert!(missing.is_empty());
     }
 
     #[test]
@@ -77,5 +86,6 @@ mod tests {
         let d = Dictionary::from_words(["việt"]);
         assert!(d.contains("việt"));
         assert!(!d.contains("viet"));
+        assert!(!d.is_empty());
     }
 }

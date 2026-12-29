@@ -3,8 +3,7 @@
 //! The engine reads it (on focus); the preferences GUI writes it. Both go
 //! through the same schema, so a change in the GUI is picked up on the next
 //! focus. The input method is *not* stored here — it is fixed by the IBus
-//! engine name — and the shortcut slots stay at their defaults (switching is
-//! delegated to GNOME).
+//! engine name.
 
 use bambusa_core::EngineFlags;
 use gio::prelude::*;
@@ -33,7 +32,7 @@ pub mod keys {
 }
 
 /// Load settings from GSettings, falling back to defaults if the schema is
-/// not installed. The input method and shortcuts keep their defaults.
+/// not installed. The input method keeps its default.
 pub fn load() -> Config {
     let Some(settings) = open_settings() else {
         return Config::default();
@@ -87,7 +86,6 @@ pub fn load() -> Config {
         ib_flags,
         input_mode: InputMode::from_stored(settings.enum_(keys::INPUT_MODE)),
         macros,
-        shortcuts: d.shortcuts,
     }
 }
 

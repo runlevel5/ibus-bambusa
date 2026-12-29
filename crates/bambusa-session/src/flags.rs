@@ -2,29 +2,24 @@
 
 use bitflags::bitflags;
 
-/// How committed text reaches the client. Values are kept stable so existing
-/// config files keep working; mode 6 is no longer supported and is remapped to
-/// `BackspaceForwarding` at config load.
+/// How composed text reaches the client. Values match the stored settings.
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
+    /// Show the word as preedit and commit it on a word break.
     Preedit = 1,
+    /// Commit as you type and rewrite via surrounding-text deletion.
     SurroundingText = 2,
-    BackspaceForwarding = 3,
-    ShiftLeftForwarding = 4,
-    ForwardAsCommit = 5,
+    /// Vietnamese off: keys pass through untouched.
     Us = 7,
 }
 
 impl InputMode {
-    /// Map a stored integer to a mode, remapping the no-longer-supported mode 6.
+    /// Map a stored integer to a mode. The original engine's key-forwarding
+    /// modes (3–6) are not supported and fall back to preedit.
     pub fn from_stored(value: i32) -> Self {
         match value {
             2 => InputMode::SurroundingText,
-            3 => InputMode::BackspaceForwarding,
-            4 => InputMode::ShiftLeftForwarding,
-            5 => InputMode::ForwardAsCommit,
-            6 => InputMode::BackspaceForwarding, // mode 6 no longer supported
             7 => InputMode::Us,
             _ => InputMode::Preedit,
         }
@@ -68,9 +63,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn xtest_mode_is_remapped() {
-        assert_eq!(InputMode::from_stored(6), InputMode::BackspaceForwarding);
+    fn unsupported_modes_fall_back_to_preedit() {
+        for stored in 3..=6 {
+            assert_eq!(InputMode::from_stored(stored), InputMode::Preedit);
+        }
         assert_eq!(InputMode::from_stored(1), InputMode::Preedit);
+        assert_eq!(InputMode::from_stored(2), InputMode::SurroundingText);
+        assert_eq!(InputMode::from_stored(7), InputMode::Us);
         assert_eq!(InputMode::from_stored(99), InputMode::Preedit);
     }
 

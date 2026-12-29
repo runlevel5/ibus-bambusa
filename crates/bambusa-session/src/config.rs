@@ -20,8 +20,6 @@ pub struct Config {
     pub input_mode: InputMode,
     /// Text macros as `(shortcut, expansion)` pairs.
     pub macros: Vec<(String, String)>,
-    /// Keyboard shortcut slots: five `(state, keyval)` pairs.
-    pub shortcuts: [u32; 10],
 }
 
 impl Default for Config {
@@ -33,7 +31,6 @@ impl Default for Config {
             ib_flags: IBFlags::STD,
             input_mode: InputMode::Preedit,
             macros: Vec::new(),
-            shortcuts: [1, 126, 0, 0, 0, 0, 0, 0, 5, 117],
         }
     }
 }

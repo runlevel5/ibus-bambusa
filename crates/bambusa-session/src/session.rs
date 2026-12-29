@@ -21,7 +21,6 @@ pub struct Session {
     config: Config,
     macros: MacroTable,
     dictionary: Arc<Dictionary>,
-    should_restore_key_strokes: bool,
 }
 
 impl Session {
@@ -35,7 +34,6 @@ impl Session {
             config,
             macros,
             dictionary,
-            should_restore_key_strokes: false,
         }
     }
 
@@ -68,8 +66,11 @@ impl Session {
     /// not, the frontend passes it on to the client) and the actions to carry
     /// out, in order.
     pub fn process_key(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
-        if self.config.input_mode == InputMode::SurroundingText {
-            return self.process_key_surrounding(event);
+        match self.config.input_mode {
+            InputMode::Preedit => {}
+            InputMode::SurroundingText => return self.process_key_surrounding(event),
+            // Vietnamese is off: every key goes straight to the client.
+            InputMode::Us => return (false, Vec::new()),
         }
         // A modifier pressed mid-word (e.g. Shift before a capital) must not
         // end the composition.
@@ -82,8 +83,7 @@ impl Session {
 
         // Don't swallow special characters when there's nothing composed
         // (workaround for browser address bars and spreadsheets).
-        if !self.should_restore_key_strokes
-            && !self.engine.can_process_key(key)
+        if !self.engine.can_process_key(key)
             && raw_key_len == 0
             && !self.flags().contains(IBFlags::MACRO_ENABLED)
         {
@@ -211,13 +211,16 @@ impl Session {
         // The dictionary takes precedence: when enabled, a word must be a known
         // dictionary entry (syllable rules alone are not enough). With only rules
         // enabled, rule validation decides; with neither, nothing is restored.
-        match (
-            f.contains(IBFlags::SPELL_CHECK_WITH_RULES),
-            f.contains(IBFlags::SPELL_CHECK_WITH_DICTS),
-        ) {
-            (_, true) => !self.dictionary.contains(&vn_seq),
-            (true, false) => !self.engine.is_valid(true),
-            (false, false) => false,
+        // A dictionary with no words (e.g. the file is missing) cannot judge
+        // anything, so it counts as not enabled.
+        let use_dictionary =
+            f.contains(IBFlags::SPELL_CHECK_WITH_DICTS) && !self.dictionary.is_empty();
+        if use_dictionary {
+            !self.dictionary.contains(&vn_seq)
+        } else if f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
+            !self.engine.is_valid(true)
+        } else {
+            false
         }
     }
 
@@ -266,13 +269,6 @@ impl Session {
         let key = char::from_u32(keyval).unwrap_or('\0');
         let is_printable = self.is_printable_key(event.modifiers, keyval);
         let old_text = self.preedit_string();
-
-        if self.should_restore_key_strokes {
-            self.should_restore_key_strokes = false;
-            self.engine
-                .restore_last_word(!has_any_vietnamese_rune(&old_text));
-            return (self.preedit_string(), false);
-        }
 
         if is_printable && self.engine.can_process_key(key) {
             let key = if event.modifiers.contains(Modifiers::CAPS_LOCK) {
@@ -439,8 +435,7 @@ impl Session {
         // The text currently in the client equals the composition we last sent.
         let old_text = self.preedit_string();
 
-        if !self.should_restore_key_strokes
-            && !self.engine.can_process_key(key)
+        if !self.engine.can_process_key(key)
             && raw_key_len == 0
             && !self.flags().contains(IBFlags::MACRO_ENABLED)
         {
@@ -688,8 +683,9 @@ mod tests {
             ..Config::default()
         };
 
-        // Not in the (empty) dictionary: restored to the raw keystrokes.
-        let mut unknown = session_with(cfg.clone());
+        // Not in the dictionary: restored to the raw keystrokes.
+        let other = Arc::new(Dictionary::from_words(["nam"]));
+        let mut unknown = Session::new(cfg.clone(), other);
         type_keys(&mut unknown, "vieejt");
         let (_, actions) = unknown.process_key(KeyEvent::press(SPACE));
         assert!(commits(&actions, "vieejt "));
@@ -699,6 +695,31 @@ mod tests {
         type_keys(&mut known, "vieejt");
         let (_, actions) = known.process_key(KeyEvent::press(SPACE));
         assert!(commits(&actions, "việt "));
+    }
+
+    #[test]
+    fn empty_dictionary_falls_back_to_rules() {
+        let mut s = session_with(Config {
+            ib_flags: IBFlags::STD | IBFlags::SPELL_CHECK_WITH_DICTS,
+            ..Config::default()
+        });
+        type_keys(&mut s, "vieejt");
+        let (_, actions) = s.process_key(KeyEvent::press(SPACE));
+        assert!(commits(&actions, "việt "));
+    }
+
+    #[test]
+    fn us_mode_passes_every_key_through() {
+        let mut s = session_with(Config {
+            input_mode: InputMode::Us,
+            ..Config::default()
+        });
+        for c in "aa ".chars() {
+            assert_eq!(
+                s.process_key(KeyEvent::press(c as u32)),
+                (false, Vec::new())
+            );
+        }
     }
 
     #[test]
