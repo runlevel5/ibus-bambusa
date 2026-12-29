@@ -66,18 +66,21 @@ impl Session {
     /// not, the frontend passes it on to the client) and the actions to carry
     /// out, in order.
     pub fn process_key(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
+        // Releases type nothing, and a modifier pressed mid-word (e.g. Shift
+        // before a capital) must not end the composition.
+        if event.released || keysyms::is_modifier(event.keysym) {
+            return (false, Vec::new());
+        }
         match self.config.input_mode {
             InputMode::Preedit => {}
             InputMode::SurroundingText => return self.process_key_surrounding(event),
             // Vietnamese is off: every key goes straight to the client.
             InputMode::Us => return (false, Vec::new()),
         }
-        // A modifier pressed mid-word (e.g. Shift before a capital) must not
-        // end the composition.
-        if event.released || keysyms::is_modifier(event.keysym) {
-            return (false, Vec::new());
-        }
         let keyval = event.keysym;
+        // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
+        // word, switch tab): they end the word like any other shortcut.
+        let edits = event.modifiers.allows_text();
         let raw_key_len = self.raw_key_len();
         let key = char::from_u32(keyval).unwrap_or('\0');
 
@@ -90,7 +93,7 @@ impl Session {
             return (false, Vec::new());
         }
 
-        if keyval == keysyms::BACKSPACE {
+        if keyval == keysyms::BACKSPACE && edits {
             if self.rune_count() == 1 {
                 return (true, self.commit_and_reset(""));
             }
@@ -102,7 +105,7 @@ impl Session {
             return (false, Vec::new());
         }
 
-        if keyval == keysyms::TAB {
+        if keyval == keysyms::TAB && edits {
             if let Some(expansion) = self.macro_text() {
                 return (true, self.commit_and_reset(&expansion));
             }
@@ -212,12 +215,11 @@ impl Session {
         // dictionary entry (syllable rules alone are not enough). With only rules
         // enabled, rule validation decides; with neither, nothing is restored.
         // A dictionary with no words (e.g. the file is missing) cannot judge
-        // anything, so it counts as not enabled.
-        let use_dictionary =
-            f.contains(IBFlags::SPELL_CHECK_WITH_DICTS) && !self.dictionary.is_empty();
-        if use_dictionary {
+        // anything, so the rules stand in for it.
+        let with_dicts = f.contains(IBFlags::SPELL_CHECK_WITH_DICTS);
+        if with_dicts && !self.dictionary.is_empty() {
             !self.dictionary.contains(&vn_seq)
-        } else if f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
+        } else if with_dicts || f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
             !self.engine.is_valid(true)
         } else {
             false
@@ -424,12 +426,10 @@ impl Session {
     /// composition incrementally and rewrite it via DeleteSurroundingText as it
     /// changes — for clients that handle surrounding text but not preedit well.
     fn process_key_surrounding(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
-        // A modifier pressed mid-word (e.g. Shift before a capital) must not
-        // end the composition.
-        if event.released || keysyms::is_modifier(event.keysym) {
-            return (false, Vec::new());
-        }
         let keyval = event.keysym;
+        // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
+        // word, switch tab): they end the word like any other shortcut.
+        let edits = event.modifiers.allows_text();
         let raw_key_len = self.raw_key_len();
         let key = char::from_u32(keyval).unwrap_or('\0');
         // The text currently in the client equals the composition we last sent.
@@ -442,7 +442,7 @@ impl Session {
             return (false, Vec::new());
         }
 
-        if keyval == keysyms::BACKSPACE {
+        if keyval == keysyms::BACKSPACE && edits {
             if raw_key_len > 0 {
                 self.engine.remove_last_char(true);
                 let new_text = self.preedit_string();
@@ -452,7 +452,7 @@ impl Session {
             return (false, Vec::new());
         }
 
-        if keyval == keysyms::TAB {
+        if keyval == keysyms::TAB && edits {
             self.engine.reset();
             return (false, Vec::new());
         }
@@ -706,6 +706,47 @@ mod tests {
         type_keys(&mut s, "vieejt");
         let (_, actions) = s.process_key(KeyEvent::press(SPACE));
         assert!(commits(&actions, "việt "));
+    }
+
+    #[test]
+    fn empty_dictionary_falls_back_to_rules_even_when_rules_are_off() {
+        let mut flags = IBFlags::STD | IBFlags::SPELL_CHECK_WITH_DICTS;
+        flags.remove(IBFlags::SPELL_CHECK_WITH_RULES);
+        let mut s = session_with(Config {
+            ib_flags: flags,
+            ..Config::default()
+        });
+        type_keys(&mut s, "toolsf");
+        let (_, actions) = s.process_key(KeyEvent::press(SPACE));
+        assert!(commits(&actions, "toolsf "));
+    }
+
+    #[test]
+    fn modified_backspace_and_tab_are_shortcuts() {
+        for keysym in [keysyms::BACKSPACE, keysyms::TAB] {
+            let mut s = session();
+            type_keys(&mut s, "vieejt");
+            let (handled, actions) = s.process_key(KeyEvent {
+                modifiers: Modifiers::CONTROL,
+                ..KeyEvent::press(keysym)
+            });
+            assert!(!handled);
+            assert!(commits(&actions, "việt"));
+
+            let mut s = session_with(Config {
+                input_mode: InputMode::SurroundingText,
+                ..Config::default()
+            });
+            type_keys(&mut s, "vieejt");
+            let (handled, actions) = s.process_key(KeyEvent {
+                modifiers: Modifiers::CONTROL,
+                ..KeyEvent::press(keysym)
+            });
+            assert_eq!((handled, actions), (false, Vec::new()));
+            // The word ended: the next key starts a new one.
+            let actions = type_keys(&mut s, "a");
+            assert_eq!(actions, vec![Action::CommitText("a".to_string())]);
+        }
     }
 
     #[test]

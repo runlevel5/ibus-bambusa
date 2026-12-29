@@ -54,17 +54,21 @@ impl Dictionary {
     }
 
     fn load(&self) -> HashSet<String> {
-        self.path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|s| {
-                s.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+        let Some(path) = &self.path else {
+            return HashSet::new();
+        };
+        match std::fs::read_to_string(path) {
+            Ok(text) => text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Err(err) => {
+                eprintln!("bambusa: cannot read dictionary {}: {err}", path.display());
+                HashSet::new()
+            }
+        }
     }
 }
 
