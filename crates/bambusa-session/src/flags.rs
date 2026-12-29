@@ -1,4 +1,4 @@
-//! Engine configuration flags: the input-mode selector and the feature bits.
+//! Session configuration flags: the input-mode selector and the feature bits.
 
 use bitflags::bitflags;
 

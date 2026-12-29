@@ -4,7 +4,5 @@
 //! write exactly the same settings through one schema, with no risk of drift.
 
 pub mod config;
-pub mod flags;
 
-pub use config::{Config, SCHEMA_ID, keys};
-pub use flags::{IBFlags, InputMode};
+pub use config::{SCHEMA_ID, keys, load};

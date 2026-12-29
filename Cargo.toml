@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/bambusa-core",
+    "crates/bambusa-session",
     "crates/bambusa-config",
     "crates/ibus-zbus",
     "crates/ibus-bambusa",
