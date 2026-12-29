@@ -27,7 +27,11 @@ type AddRow = Rc<dyn Fn(&str, &str)>;
 
 const APP_ID: &str = "org.freedesktop.IBus.bambusa.setup";
 const GETTEXT_DOMAIN: &str = "ibus-bambusa";
-const LOCALEDIR: &str = "/usr/share/locale";
+/// Where the build installs message catalogues (Meson passes its `localedir`).
+const LOCALEDIR: &str = match option_env!("BAMBUSA_LOCALEDIR") {
+    Some(dir) => dir,
+    None => "/usr/share/locale",
+};
 
 fn init_i18n() {
     // SAFETY: called first thing in `main`, before GTK or anything else has

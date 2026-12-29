@@ -16,7 +16,11 @@ use std::sync::OnceLock;
 use std::{env, fs};
 
 const DOMAIN: &str = "ibus-bambusa";
-const LOCALEDIR: &str = "/usr/share/locale";
+/// Where the build installs message catalogues (Meson passes its `localedir`).
+const LOCALEDIR: &str = match option_env!("BAMBUSA_LOCALEDIR") {
+    Some(dir) => dir,
+    None => "/usr/share/locale",
+};
 
 /// Upper bound on a catalogue we are willing to read (the real one is ~5 KiB).
 const MAX_CATALOG_BYTES: u64 = 1 << 20;
