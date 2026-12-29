@@ -32,6 +32,8 @@ custom_target(
         profile,
         'ibus-engine-bambusa',
     ],
+    # Where the engine finds its installed data (the word dictionary).
+    env: {'BAMBUSA_DATADIR': datadir},
 )
 
 # Build the preferences GUI binary (launched via the engine's <setup>).

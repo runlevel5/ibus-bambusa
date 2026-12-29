@@ -6,6 +6,7 @@ mod i18n;
 mod keysyms;
 mod preedit;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bambusa_session::Dictionary;
@@ -14,8 +15,18 @@ use preedit::PreeditHandler;
 
 const BUS_NAME: &str = "org.freedesktop.IBus.bambusa";
 
+/// The data directory the build installs into (Meson passes its `datadir`).
+const DATADIR: &str = match option_env!("BAMBUSA_DATADIR") {
+    Some(dir) => dir,
+    None => "/usr/share",
+};
+
 /// The installed word list for dictionary-based spell-check.
-const DICT_PATH: &str = "/usr/share/ibus-bambusa/vietnamese.cm.dict";
+fn dict_path() -> PathBuf {
+    [DATADIR, "ibus-bambusa", "vietnamese.cm.dict"]
+        .iter()
+        .collect()
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,7 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = bambusa_config::load();
     // One lazily-loaded word list, shared by every engine instance.
-    let dictionary = Arc::new(Dictionary::from_path(DICT_PATH));
+    let dictionary = Arc::new(Dictionary::from_path(dict_path()));
 
     let factory = Factory::new(move |engine_name| {
         let mut cfg = config.clone();
