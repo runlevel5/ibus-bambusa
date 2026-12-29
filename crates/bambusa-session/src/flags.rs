@@ -10,17 +10,14 @@ pub enum InputMode {
     Preedit = 1,
     /// Commit as you type and rewrite via surrounding-text deletion.
     SurroundingText = 2,
-    /// Vietnamese off: keys pass through untouched.
-    Us = 7,
 }
 
 impl InputMode {
-    /// Map a stored integer to a mode. The original engine's key-forwarding
-    /// modes (3–6) are not supported and fall back to preedit.
+    /// Map a stored integer to a mode. The original engine's other modes
+    /// (3–7) are not supported and fall back to preedit.
     pub fn from_stored(value: i32) -> Self {
         match value {
             2 => InputMode::SurroundingText,
-            7 => InputMode::Us,
             _ => InputMode::Preedit,
         }
     }
@@ -64,12 +61,11 @@ mod tests {
 
     #[test]
     fn unsupported_modes_fall_back_to_preedit() {
-        for stored in 3..=6 {
+        for stored in 3..=7 {
             assert_eq!(InputMode::from_stored(stored), InputMode::Preedit);
         }
         assert_eq!(InputMode::from_stored(1), InputMode::Preedit);
         assert_eq!(InputMode::from_stored(2), InputMode::SurroundingText);
-        assert_eq!(InputMode::from_stored(7), InputMode::Us);
         assert_eq!(InputMode::from_stored(99), InputMode::Preedit);
     }
 

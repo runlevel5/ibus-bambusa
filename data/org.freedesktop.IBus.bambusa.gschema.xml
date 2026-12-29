@@ -3,10 +3,6 @@
   <enum id="org.freedesktop.IBus.bambusa.InputMode">
     <value nick="preedit" value="1"/>
     <value nick="surrounding-text" value="2"/>
-    <value nick="backspace-forwarding" value="3"/>
-    <value nick="shift-left-forwarding" value="4"/>
-    <value nick="forward-as-commit" value="5"/>
-    <value nick="us" value="7"/>
   </enum>
   <schema id="org.freedesktop.IBus.bambusa" path="/org/freedesktop/ibus/bambusa/">
     <key name="output-charset" type="s">

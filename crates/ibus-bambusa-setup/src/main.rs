@@ -100,8 +100,7 @@ fn build_ui(app: &adw::Application) {
     output.add(&charset_row);
     page.add(&output);
 
-    // Input mode. Enum values: preedit=1, surrounding-text=2 (us=7 is not
-    // exposed in the UI).
+    // Input mode. Enum values: preedit=1, surrounding-text=2.
     const MODES: [i32; 2] = [1, 2];
     let input = group("Input");
     let preedit_label = gettext("Preedit");

@@ -71,11 +71,8 @@ impl Session {
         if event.released || keysyms::is_modifier(event.keysym) {
             return (false, Vec::new());
         }
-        match self.config.input_mode {
-            InputMode::Preedit => {}
-            InputMode::SurroundingText => return self.process_key_surrounding(event),
-            // Vietnamese is off: every key goes straight to the client.
-            InputMode::Us => return (false, Vec::new()),
+        if self.config.input_mode == InputMode::SurroundingText {
+            return self.process_key_surrounding(event);
         }
         let keyval = event.keysym;
         // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
@@ -746,20 +743,6 @@ mod tests {
             // The word ended: the next key starts a new one.
             let actions = type_keys(&mut s, "a");
             assert_eq!(actions, vec![Action::CommitText("a".to_string())]);
-        }
-    }
-
-    #[test]
-    fn us_mode_passes_every_key_through() {
-        let mut s = session_with(Config {
-            input_mode: InputMode::Us,
-            ..Config::default()
-        });
-        for c in "aa ".chars() {
-            assert_eq!(
-                s.process_key(KeyEvent::press(c as u32)),
-                (false, Vec::new())
-            );
         }
     }
 
