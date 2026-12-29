@@ -8,6 +8,18 @@ use bitflags::bitflags;
 pub mod keysyms {
     pub const BACKSPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;
+
+    /// Whether `keysym` is a modifier or lock key on its own (Shift, Control,
+    /// Caps Lock, AltGr, Num Lock, ...), which types nothing by itself.
+    pub fn is_modifier(keysym: u32) -> bool {
+        matches!(
+            keysym,
+            0xffe1..=0xffee // Shift_L ..= Hyper_R
+                | 0xfe01..=0xfe13 // ISO_Lock ..= ISO_Level5_Lock
+                | 0xff7e // Mode_switch
+                | 0xff7f // Num_Lock
+        )
+    }
 }
 
 bitflags! {

@@ -71,7 +71,9 @@ impl Session {
         if self.config.input_mode == InputMode::SurroundingText {
             return self.process_key_surrounding(event);
         }
-        if event.released {
+        // A modifier pressed mid-word (e.g. Shift before a capital) must not
+        // end the composition.
+        if event.released || keysyms::is_modifier(event.keysym) {
             return (false, Vec::new());
         }
         let keyval = event.keysym;
@@ -426,7 +428,9 @@ impl Session {
     /// composition incrementally and rewrite it via DeleteSurroundingText as it
     /// changes — for clients that handle surrounding text but not preedit well.
     fn process_key_surrounding(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
-        if event.released {
+        // A modifier pressed mid-word (e.g. Shift before a capital) must not
+        // end the composition.
+        if event.released || keysyms::is_modifier(event.keysym) {
             return (false, Vec::new());
         }
         let keyval = event.keysym;
@@ -626,6 +630,18 @@ mod tests {
         });
         assert!(!handled);
         assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn modifier_presses_do_not_break_the_word() {
+        let mut s = session();
+        type_keys(&mut s, "vie");
+        for keysym in [0xffe1, 0xffe5, 0xfe03] {
+            // Shift_L, Caps_Lock, ISO_Level3_Shift
+            assert_eq!(s.process_key(KeyEvent::press(keysym)), (false, Vec::new()));
+        }
+        let actions = type_keys(&mut s, "ejt");
+        assert_eq!(preedit_of(&actions), Some("việt"));
     }
 
     #[test]
