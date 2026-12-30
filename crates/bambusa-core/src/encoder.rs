@@ -1,6 +1,7 @@
 //! Output charset encoding: convert composed Unicode text into a target
 //! Vietnamese charset.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -8,36 +9,77 @@ use crate::charset::CHARSETS;
 
 const UNICODE: &str = "Unicode";
 
-#[allow(clippy::type_complexity)]
-static CHARSET_MAPS: LazyLock<HashMap<&'static str, HashMap<char, &'static str>>> =
-    LazyLock::new(|| {
-        CHARSETS
-            .iter()
-            .map(|(name, entries)| (*name, entries.iter().copied().collect()))
-            .collect()
-    });
+type CharMap = HashMap<char, &'static str>;
 
-/// Encode composed Unicode `input` into the named output charset.
-///
-/// `"Unicode"` (and any unknown charset) passes through unchanged; otherwise
-/// each character is mapped through the charset table, with unmapped
-/// characters emitted as-is.
-pub fn encode(charset: &str, input: &str) -> String {
-    if charset == UNICODE {
-        return input.to_string();
-    }
-    let Some(map) = CHARSET_MAPS.get(charset) else {
-        return input.to_string();
-    };
-    let mut out = String::with_capacity(input.len());
-    for chr in input.chars() {
-        match map.get(&chr) {
-            Some(s) => out.push_str(s),
-            None => out.push(chr),
-        }
-    }
-    out
+static CHARSET_MAPS: LazyLock<HashMap<&'static str, CharMap>> = LazyLock::new(|| {
+    CHARSETS
+        .iter()
+        .map(|(name, entries)| (*name, entries.iter().copied().collect()))
+        .collect()
+});
+
+/// An output charset: how composed Unicode text is written out. Look one up
+/// once with [`Charset::from_name`] and reuse it.
+#[derive(Clone, Copy, Debug)]
+pub struct Charset {
+    name: &'static str,
+    /// The per-character replacements; `None` for Unicode itself.
+    map: Option<&'static CharMap>,
 }
+
+impl Charset {
+    /// Plain Unicode: text passes through unchanged.
+    pub const UNICODE: Self = Self {
+        name: UNICODE,
+        map: None,
+    };
+
+    /// The charset called `name` (one of [`charset_names`]), if there is one.
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name == UNICODE {
+            return Some(Self::UNICODE);
+        }
+        let (name, map) = CHARSET_MAPS.get_key_value(name)?;
+        Some(Self {
+            name,
+            map: Some(map),
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        self.name
+    }
+
+    /// Encode composed Unicode `input`. Characters the charset has no entry
+    /// for are kept as they are.
+    pub fn encode(self, input: &str) -> Cow<'_, str> {
+        let Some(map) = self.map else {
+            return Cow::Borrowed(input);
+        };
+        let mut out = String::with_capacity(input.len());
+        for chr in input.chars() {
+            match map.get(&chr) {
+                Some(s) => out.push_str(s),
+                None => out.push(chr),
+            }
+        }
+        Cow::Owned(out)
+    }
+}
+
+impl Default for Charset {
+    fn default() -> Self {
+        Self::UNICODE
+    }
+}
+
+impl PartialEq for Charset {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for Charset {}
 
 /// Names of every supported output charset, `"Unicode"` first.
 pub fn charset_names() -> Vec<&'static str> {
@@ -50,10 +92,25 @@ pub fn charset_names() -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    fn encode(charset: &str, input: &str) -> String {
+        Charset::from_name(charset)
+            .unwrap()
+            .encode(input)
+            .into_owned()
+    }
+
+    #[test]
+    fn every_listed_name_resolves() {
+        for name in charset_names() {
+            assert_eq!(Charset::from_name(name).unwrap().name(), name);
+        }
+    }
+
     #[test]
     fn unicode_passes_through() {
         assert_eq!(encode("Unicode", "tiếng việt"), "tiếng việt");
-        assert_eq!(encode("Totally unknown", "đ"), "đ");
+        assert_eq!(Charset::default(), Charset::UNICODE);
+        assert!(Charset::from_name("Totally unknown").is_none());
     }
 
     #[test]

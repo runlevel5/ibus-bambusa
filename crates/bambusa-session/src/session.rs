@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bambusa_core::{
-    BambusaEngine, Mode, encode, has_any_vietnamese_rune, has_any_vietnamese_vowel,
+    BambusaEngine, Charset, Mode, has_any_vietnamese_rune, has_any_vietnamese_vowel,
     is_word_break_symbol, parse_input_method,
 };
 
@@ -18,6 +18,8 @@ use crate::macros::MacroTable;
 /// Composes Vietnamese text from key events and says how to render it.
 pub struct Session {
     engine: BambusaEngine,
+    /// The output charset `config` names, looked up once.
+    charset: Charset,
     config: Config,
     macros: MacroTable,
     dictionary: Arc<Dictionary>,
@@ -25,12 +27,13 @@ pub struct Session {
 
 impl Session {
     /// A session for `config`, falling back to Telex if its input method is
-    /// unknown. `dictionary` backs `SPELL_CHECK_WITH_DICTS` and may be shared.
+    /// unknown and to Unicode if its output charset is. `dictionary` backs `SPELL_CHECK_WITH_DICTS` and may be shared.
     pub fn new(config: Config, dictionary: Arc<Dictionary>) -> Self {
         let engine = build_engine(&config);
         let macros = build_macros(&config);
         Self {
             engine,
+            charset: resolve_charset(&config),
             config,
             macros,
             dictionary,
@@ -47,13 +50,17 @@ impl Session {
     /// the new settings; the returned actions clear what the client is showing.
     #[must_use]
     pub fn set_config(&mut self, config: Config) -> Vec<Action> {
-        if config.input_method != self.config.input_method
-            || config.engine_flags != self.config.engine_flags
-        {
-            self.engine = build_engine(&config);
+        // Settings are re-read on every focus and rarely differ.
+        if config != self.config {
+            if config.input_method != self.config.input_method
+                || config.engine_flags != self.config.engine_flags
+            {
+                self.engine = build_engine(&config);
+            }
+            self.charset = resolve_charset(&config);
+            self.macros = build_macros(&config);
+            self.config = config;
         }
-        self.macros = build_macros(&config);
-        self.config = config;
         self.reset()
     }
 
@@ -111,7 +118,7 @@ impl Session {
     }
 
     fn encode_text(&self, text: &str) -> String {
-        encode(&self.config.output_charset, text)
+        self.charset.encode(text).into_owned()
     }
 
     /// The last word, rendered under `mode`.
@@ -552,6 +559,12 @@ fn build_engine(config: &Config) -> BambusaEngine {
     BambusaEngine::new(im, config.engine_flags)
 }
 
+/// The output charset `config` names, falling back to Unicode if it is
+/// unknown.
+fn resolve_charset(config: &Config) -> Charset {
+    Charset::from_name(&config.output_charset).unwrap_or_default()
+}
+
 /// Build the macro table for a config: the configured pairs when macros are
 /// enabled, otherwise empty (auto-capitalize is preserved either way).
 fn build_macros(config: &Config) -> MacroTable {
@@ -836,6 +849,21 @@ mod tests {
         let (handled, actions) = session().process_key(KeyEvent::press(0x0100_1ea1));
         assert!(handled);
         assert_eq!(preedit_of(&actions), Some("ạ"));
+    }
+
+    #[test]
+    fn output_charset_is_applied_and_follows_set_config() {
+        let mut s = session_with(Config {
+            output_charset: "NCR Decimal".to_string(),
+            ..Config::default()
+        });
+        assert_eq!(preedit_of(&type_keys(&mut s, "dd")), Some("&#273;"));
+        // An unknown name falls back to Unicode.
+        let _ = s.set_config(Config {
+            output_charset: "No such charset".to_string(),
+            ..Config::default()
+        });
+        assert_eq!(preedit_of(&type_keys(&mut s, "dd")), Some("đ"));
     }
 
     #[test]
