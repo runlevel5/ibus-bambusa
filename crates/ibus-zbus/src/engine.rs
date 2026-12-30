@@ -4,7 +4,9 @@
 //! and signal emission must stay strictly ordered. So the interface object only
 //! forwards each call as a [`Cmd`] over an mpsc channel to a single task that
 //! owns the handler and the signal emitter, processing one command to
-//! completion before the next.
+//! completion before the next. The interface is served with `spawn = false`:
+//! by default zbus runs every method call in its own task, which would let two
+//! key events race each other to the channel.
 
 use tokio::sync::{mpsc, oneshot};
 use zbus::Connection;
@@ -225,7 +227,7 @@ fn variant_text(value: Variant<'_>) -> String {
         .map_or_default(|t| t.text)
 }
 
-#[zbus::interface(name = "org.freedesktop.IBus.Engine")]
+#[zbus::interface(name = "org.freedesktop.IBus.Engine", spawn = false)]
 impl EngineInterface {
     async fn process_key_event(&self, keyval: u32, keycode: u32, state: u32) -> bool {
         let (reply, rx) = oneshot::channel();
@@ -377,4 +379,18 @@ impl EngineInterface {
 
     #[zbus(signal)]
     async fn require_surrounding_text(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::object_server::Interface;
+
+    use super::*;
+
+    #[test]
+    fn method_calls_are_dispatched_in_order() {
+        let (cmds, _rx) = mpsc::channel(1);
+        // A task per call would let key events overtake each other.
+        assert!(!EngineInterface { cmds }.spawn_tasks_for_methods());
+    }
 }
