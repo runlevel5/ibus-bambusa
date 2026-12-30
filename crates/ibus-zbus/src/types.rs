@@ -196,7 +196,7 @@ impl IBusText {
 
 impl IBusProperty {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    fn new(
         key: impl Into<String>,
         kind: u32,
         label: &str,

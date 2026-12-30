@@ -5,7 +5,24 @@
 //! commit each typed character straight back — enough to prove the binding
 //! talks to IBus end to end.
 
-use ibus_zbus::{EchoHandler, EngineHandler, Factory, address, consts};
+use ibus_zbus::{Action, EngineHandler, Factory, address, consts};
+
+/// Commits each typed ASCII character as it is.
+struct EchoHandler;
+
+impl EngineHandler for EchoHandler {
+    fn process_key_event(
+        &mut self,
+        keyval: u32,
+        _keycode: u32,
+        _state: u32,
+    ) -> (bool, Vec<Action>) {
+        match char::from_u32(keyval).filter(char::is_ascii_graphic) {
+            Some(c) => (true, vec![Action::CommitText(c.to_string())]),
+            None => (false, Vec::new()),
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
