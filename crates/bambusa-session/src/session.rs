@@ -45,6 +45,7 @@ impl Session {
     /// Replace the configuration, e.g. after the user changed settings. Any
     /// in-progress composition is dropped, since it may not make sense under
     /// the new settings; the returned actions clear what the client is showing.
+    #[must_use]
     pub fn set_config(&mut self, config: Config) -> Vec<Action> {
         if config.input_method != self.config.input_method
             || config.engine_flags != self.config.engine_flags
@@ -64,66 +65,42 @@ impl Session {
 
     /// Feed one key event. Returns whether the session handled the key (if
     /// not, the frontend passes it on to the client) and the actions to carry
-    /// out, in order.
+    /// out, in order. A key can be unhandled and still come with actions: a
+    /// shortcut mid-word commits the word, then goes to the client.
+    #[must_use]
     pub fn process_key(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
         // Releases type nothing, and a modifier pressed mid-word (e.g. Shift
         // before a capital) must not end the composition.
         if event.released || keysyms::is_modifier(event.keysym) {
-            return (false, Vec::new());
+            return PASS_THROUGH;
         }
-        if self.config.input_mode == InputMode::SurroundingText {
-            return self.process_key_surrounding(event);
-        }
-        let keyval = event.keysym;
-        // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
-        // word, switch tab): they end the word like any other shortcut.
-        let edits = event.modifiers.allows_text();
-        let raw_key_len = self.raw_key_len();
-        let key = char::from_u32(keyval).unwrap_or('\0');
-
+        let typed = self.classify(event);
+        let composing = self.is_composing();
         // Don't swallow special characters when there's nothing composed
         // (workaround for browser address bars and spreadsheets).
-        if !self.engine.can_process_key(key)
-            && raw_key_len == 0
-            && !self.flags().contains(IBFlags::MACRO_ENABLED)
-        {
-            return (false, Vec::new());
+        if !typed.composable && !composing && !self.flags().contains(IBFlags::MACRO_ENABLED) {
+            return PASS_THROUGH;
         }
-
-        if keyval == keysyms::BACKSPACE && edits {
-            if self.rune_count() == 1 {
-                return (true, self.commit_and_reset(""));
+        // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
+        // word, switch tab): they end the word like any other shortcut.
+        let edit = if event.modifiers.allows_text() {
+            match event.keysym {
+                keysyms::BACKSPACE => Some(Edit::Backspace),
+                keysyms::TAB => Some(Edit::Tab),
+                _ => None,
             }
-            if raw_key_len > 0 {
-                self.engine.remove_last_char(true);
-                let preedit = self.preedit_string();
-                return (true, self.update_preedit(&preedit));
-            }
-            return (false, Vec::new());
+        } else {
+            None
+        };
+        match self.config.input_mode {
+            InputMode::Preedit => self.key_in_preedit(typed, edit, composing),
+            InputMode::SurroundingText => self.key_in_surrounding_text(typed, edit, composing),
         }
-
-        if keyval == keysyms::TAB && edits {
-            if let Some(expansion) = self.macro_text() {
-                return (true, self.commit_and_reset(&expansion));
-            }
-            let old_text = self.preedit_string();
-            let composed = self.composed_string(&old_text);
-            return (false, self.commit_and_reset(&composed));
-        }
-
-        let (new_text, is_word_break) = self.commit_text(event);
-        let is_printable = self.is_printable_key(event.modifiers, keyval);
-        if is_word_break {
-            return (
-                is_printable,
-                self.commit_and_reset_for_word_break(&new_text, is_printable),
-            );
-        }
-        (is_printable, self.update_preedit(&new_text))
     }
 
     /// Drop the in-progress composition (on focus change, or when the client
-    /// resets its input context).
+    /// resets its input context). The actions clear what the client shows.
+    #[must_use]
     pub fn reset(&mut self) -> Vec<Action> {
         self.engine.reset();
         vec![Action::HidePreedit]
@@ -141,71 +118,187 @@ impl Session {
         self.engine.processed_string(mode)
     }
 
-    fn raw_key_len(&self) -> usize {
-        self.processed(Mode::ENGLISH | Mode::FULL_TEXT)
-            .chars()
-            .count()
+    /// Whether any keystrokes are held in the composer.
+    fn is_composing(&self) -> bool {
+        !self.processed(Mode::ENGLISH | Mode::FULL_TEXT).is_empty()
     }
 
-    fn rune_count(&self) -> usize {
-        self.preedit_string().chars().count()
+    /// What `event` means to the composer. This depends only on the key and
+    /// the input method, not on what has been typed so far.
+    fn classify(&self, event: KeyEvent) -> Typed {
+        let ch = event.to_char();
+        let composable = ch.is_some_and(|c| self.engine.can_process_key(c));
+        let produces_text =
+            event.modifiers.allows_text() && (composable || ch.is_some_and(is_word_break_symbol));
+        Typed {
+            text: ch.filter(|_| produces_text),
+            composable,
+            caps_lock: event.modifiers.contains(Modifiers::CAPS_LOCK),
+        }
     }
 
-    fn preedit_string(&self) -> String {
+    /// Preedit delivery: show the word as preedit and commit it on a word
+    /// break.
+    fn key_in_preedit(
+        &mut self,
+        typed: Typed,
+        edit: Option<Edit>,
+        composing: bool,
+    ) -> (bool, Vec<Action>) {
+        match edit {
+            Some(Edit::Backspace) => {
+                if self.word_text().chars().count() == 1 {
+                    return (true, self.commit_and_reset("", CommitOrder::HideFirst));
+                }
+                if !composing {
+                    return PASS_THROUGH;
+                }
+                self.engine.remove_last_char(true);
+                let word = self.word_text();
+                return (true, self.update_preedit(&word));
+            }
+            Some(Edit::Tab) => {
+                if let Some(expansion) = self.macro_expansion() {
+                    return (
+                        true,
+                        self.commit_and_reset(&expansion, CommitOrder::HideFirst),
+                    );
+                }
+                // No macro: commit the word and let the client have the Tab.
+                let word = self.finished_word(self.word_text());
+                return (false, self.commit_and_reset(&word, CommitOrder::HideFirst));
+            }
+            None => {}
+        }
+
+        let (text, word_break) = self.compose_key(typed, None);
+        let produced_text = typed.text.is_some();
+        let actions = if word_break {
+            // A key that types something is committed before the preedit is
+            // hidden; some clients (e.g. FB Messenger) need that order for
+            // every commit, or the first word is lost.
+            let order = if produced_text || self.flags().contains(IBFlags::WORKAROUND_FB_MESSENGER)
+            {
+                CommitOrder::CommitFirst
+            } else {
+                CommitOrder::HideFirst
+            };
+            self.commit_and_reset(&text, order)
+        } else {
+            self.update_preedit(&text)
+        };
+        (produced_text, actions)
+    }
+
+    /// Surrounding-text delivery: instead of showing preedit, commit the
+    /// composition incrementally and rewrite it via DeleteSurroundingText as it
+    /// changes — for clients that handle surrounding text but not preedit well.
+    fn key_in_surrounding_text(
+        &mut self,
+        typed: Typed,
+        edit: Option<Edit>,
+        composing: bool,
+    ) -> (bool, Vec<Action>) {
+        match edit {
+            Some(Edit::Backspace) if composing => {
+                // The text in the client equals the word we last sent.
+                let before = self.word_text();
+                self.engine.remove_last_char(true);
+                let after = self.word_text();
+                return (true, self.rewrite_client_text(&before, &after));
+            }
+            // Nothing composed: let the client delete a real character.
+            Some(Edit::Backspace) => return PASS_THROUGH,
+            Some(Edit::Tab) => {
+                self.engine.reset();
+                return PASS_THROUGH;
+            }
+            None => {}
+        }
+
+        let before = self.word_text();
+        let (after, word_break) = self.compose_key(typed, Some(before.clone()));
+        let actions = self.rewrite_client_text(&before, &after);
+        if word_break {
+            self.engine.reset();
+        }
+        (typed.text.is_some(), actions)
+    }
+
+    /// The word as the user should see it: the macro buffer when macros are
+    /// on, the raw keystrokes when it does not look Vietnamese, otherwise the
+    /// composed Vietnamese.
+    fn word_text(&self) -> String {
         if self.flags().contains(IBFlags::MACRO_ENABLED) {
             return self.processed(Mode::PUNCTUATION);
         }
-        if self.should_fallback_to_english(true) {
+        if self.shows_as_english() {
             return self.processed(Mode::ENGLISH);
         }
         self.processed(Mode::VIETNAMESE)
     }
 
-    fn bamboo_input_mode(&self) -> Mode {
-        if self.should_fallback_to_english(false) {
+    /// The mode to feed the next key in: once the word cannot be Vietnamese,
+    /// keys are appended as typed.
+    fn compose_mode(&self) -> Mode {
+        if self.breaks_spelling_rules(false) {
             Mode::ENGLISH
         } else {
             Mode::VIETNAMESE
         }
     }
 
-    fn should_fallback_to_english(&self, check_vn_rune: bool) -> bool {
+    /// Whether to display the word as its raw keystrokes: it has picked up a
+    /// Vietnamese mark or tone but breaks the spelling rules.
+    fn shows_as_english(&self) -> bool {
+        self.breaks_spelling_rules(true)
+    }
+
+    /// The lowercase Vietnamese form of the word, if restoring non-Vietnamese
+    /// words is on and there is a word to check.
+    fn spell_check_subject(&self) -> Option<String> {
         let f = self.flags();
         if !f.contains(IBFlags::AUTO_NON_VN_RESTORE) || !f.contains(IBFlags::SPELL_CHECK_ENABLED) {
-            return false;
+            return None;
         }
-        let vn_seq = self.processed(Mode::VIETNAMESE | Mode::LOWERCASE);
-        if vn_seq.is_empty() {
+        let word = self.processed(Mode::VIETNAMESE | Mode::LOWERCASE);
+        (!word.is_empty()).then_some(word)
+    }
+
+    /// The while-typing check: whether the unfinished word already breaks the
+    /// syllable rules. With `only_if_marked`, a word with no Vietnamese mark or
+    /// tone yet is left alone (it would look the same either way).
+    fn breaks_spelling_rules(&self, only_if_marked: bool) -> bool {
+        let Some(word) = self.spell_check_subject() else {
             return false;
-        }
+        };
+        let f = self.flags();
         // Allow "dd" even outside a Vietnamese word — it's common in abbreviations.
         if f.contains(IBFlags::DD_FREE_STYLE)
-            && !has_any_vietnamese_vowel(&vn_seq)
-            && (vn_seq.ends_with('d') || vn_seq.contains('đ'))
+            && !has_any_vietnamese_vowel(&word)
+            && (word.ends_with('d') || word.contains('đ'))
         {
             return false;
         }
-        if check_vn_rune && !has_any_vietnamese_rune(&vn_seq) {
+        if only_if_marked && !has_any_vietnamese_rune(&word) {
             return false;
         }
         // While typing, validity is rule-based only — the dictionary needs a
-        // complete word, so it is consulted at commit time (must_fallback).
+        // complete word, so it is consulted when the word ends.
         if !f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
             return false;
         }
         !self.engine.is_valid(false)
     }
 
-    fn must_fallback_to_english(&self) -> bool {
+    /// The end-of-word check: whether the finished word is not Vietnamese and
+    /// should be restored to its raw keystrokes.
+    fn is_not_vietnamese(&self) -> bool {
+        let Some(word) = self.spell_check_subject() else {
+            return false;
+        };
         let f = self.flags();
-        if !f.contains(IBFlags::AUTO_NON_VN_RESTORE) || !f.contains(IBFlags::SPELL_CHECK_ENABLED) {
-            return false;
-        }
-        let vn_seq = self.processed(Mode::VIETNAMESE | Mode::LOWERCASE);
-        if vn_seq.is_empty() {
-            return false;
-        }
-        if f.contains(IBFlags::DD_FREE_STYLE) && vn_seq.contains('đ') {
+        if f.contains(IBFlags::DD_FREE_STYLE) && word.contains('đ') {
             return false;
         }
         // The dictionary takes precedence: when enabled, a word must be a known
@@ -215,7 +308,7 @@ impl Session {
         // anything, so the rules stand in for it.
         let with_dicts = f.contains(IBFlags::SPELL_CHECK_WITH_DICTS);
         if with_dicts && !self.dictionary.is_empty() {
-            !self.dictionary.contains(&vn_seq)
+            !self.dictionary.contains(&word)
         } else if with_dicts || f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
             !self.engine.is_valid(true)
         } else {
@@ -223,32 +316,20 @@ impl Session {
         }
     }
 
-    fn composed_string(&self, old_text: &str) -> String {
-        if has_any_vietnamese_rune(old_text) && self.must_fallback_to_english() {
+    /// `word` as it should be committed: restored to the raw keystrokes if it
+    /// turned out not to be Vietnamese.
+    fn finished_word(&self, word: String) -> String {
+        if has_any_vietnamese_rune(&word) && self.is_not_vietnamese() {
             self.processed(Mode::ENGLISH)
         } else {
-            old_text.to_string()
+            word
         }
     }
 
-    fn is_printable_key(&self, modifiers: Modifiers, keyval: u32) -> bool {
-        modifiers.allows_text() && self.is_valid_key_val(keyval)
-    }
-
-    fn is_valid_key_val(&self, keyval: u32) -> bool {
-        let key = char::from_u32(keyval).unwrap_or('\0');
-        if keyval == keysyms::BACKSPACE || is_word_break_symbol(key) {
-            return true;
-        }
-        if keyval == keysyms::TAB && self.macro_text().is_some() {
-            return true;
-        }
-        self.engine.can_process_key(key)
-    }
-
-    /// Map `[`/`]` to `{`/`}` (and back) for input methods that bind brackets.
-    fn to_upper(&self, key: char) -> char {
-        let mapped = match key {
+    /// With Caps Lock on, input methods that bind the bracket keys see them
+    /// swapped with their shifted forms (`[` ↔ `{`, `]` ↔ `}`).
+    fn swap_brackets(&self, key: char) -> char {
+        let swapped = match key {
             '[' => '{',
             ']' => '}',
             '{' => '[',
@@ -256,123 +337,103 @@ impl Session {
             _ => return key,
         };
         if self.engine.input_method().appending_keys.contains(&key) {
-            mapped
+            swapped
         } else {
             key
         }
     }
 
-    /// Process one key into the composer and return `(text, is_word_break)`.
-    fn commit_text(&mut self, event: KeyEvent) -> (String, bool) {
-        let keyval = event.keysym;
-        let key = char::from_u32(keyval).unwrap_or('\0');
-        let is_printable = self.is_printable_key(event.modifiers, keyval);
-        let old_text = self.preedit_string();
-
-        if is_printable && self.engine.can_process_key(key) {
-            let key = if event.modifiers.contains(Modifiers::CAPS_LOCK) {
-                self.to_upper(key)
+    /// Feed one key to the composer. Returns the word text afterwards and
+    /// whether the key ended the word. `before` is the word text before the
+    /// key, if the caller already has it.
+    fn compose_key(&mut self, typed: Typed, mut before: Option<String>) -> (String, bool) {
+        if let Some(key) = typed.text
+            && typed.composable
+        {
+            let key = if typed.caps_lock {
+                self.swap_brackets(key)
             } else {
                 key
             };
-            self.engine.process_key(key, self.bamboo_input_mode());
-
-            if self.engine.input_method().appending_keys.contains(&key) {
-                let new_text = if self.should_fallback_to_english(true) {
-                    self.processed(Mode::ENGLISH)
-                } else {
-                    self.processed(Mode::VIETNAMESE)
-                };
-                let full_seq = self.processed(Mode::VIETNAMESE);
-                if full_seq.ends_with(key) {
-                    // e.g. `[[` -> `[`
-                    let ret = self.preedit_string();
-                    let is_wbs = ret.chars().last().is_some_and(is_word_break_symbol);
-                    if is_wbs {
-                        self.engine.remove_last_char(false);
-                        self.engine.process_key(' ', Mode::ENGLISH);
-                    }
-                    return (ret, is_wbs);
-                }
-                if new_text.ends_with(key) {
-                    // e.g. `f]` -> `f]`
-                    let is_wbs = is_word_break_symbol(key);
-                    if is_wbs {
-                        self.engine.remove_last_char(false);
-                        self.engine.process_key(' ', Mode::ENGLISH);
-                    }
-                    return (format!("{old_text}{key}"), is_wbs);
-                }
-                return (self.preedit_string(), false);
+            // A key that types a letter by itself (e.g. `[` for `ơ` in Telex 2)
+            // can end up literal, which needs the text from before it.
+            let appends = self.engine.input_method().appending_keys.contains(&key);
+            if appends && before.is_none() {
+                before = Some(self.word_text());
             }
-            return (self.preedit_string(), false);
+            self.engine.process_key(key, self.compose_mode());
+
+            if appends {
+                if self.processed(Mode::VIETNAMESE).ends_with(key) {
+                    // Typed twice, the key undoes its letter: `[[` -> `[`.
+                    let text = self.word_text();
+                    let word_break = text.chars().last().is_some_and(is_word_break_symbol);
+                    if word_break {
+                        self.start_new_word();
+                    }
+                    return (text, word_break);
+                }
+                if self.shows_as_english() && self.processed(Mode::ENGLISH).ends_with(key) {
+                    // After a non-Vietnamese word the key stays literal: `f]` -> `f]`.
+                    let word_break = is_word_break_symbol(key);
+                    if word_break {
+                        self.start_new_word();
+                    }
+                    return (format!("{}{key}", before.unwrap_or_default()), word_break);
+                }
+            }
+            return (self.word_text(), false);
         }
 
-        // Macro processing for keys the composer can't take: keep buffering while
-        // the text is still a macro-key prefix, and expand once it is a full key.
+        let before = before.unwrap_or_else(|| self.word_text());
+        // A key the composer can't take: keep buffering while the text is still
+        // the start of a macro key, and expand once it is a whole one.
         if self.flags().contains(IBFlags::MACRO_ENABLED) {
-            let key_s = if is_printable {
-                key.to_string()
-            } else {
-                String::new()
-            };
-            if is_printable && self.macros.has_prefix(&format!("{old_text}{key_s}")) {
-                self.engine.process_key(key, Mode::ENGLISH);
-                return (format!("{old_text}{key_s}"), false);
+            if let Some(key) = typed.text {
+                let buffered = format!("{before}{key}");
+                if self.macros.has_prefix(&buffered) {
+                    self.engine.process_key(key, Mode::ENGLISH);
+                    return (buffered, false);
+                }
             }
-            if self.macros.has_key(&old_text) {
-                return (format!("{}{key_s}", self.expand_macro(&old_text)), true);
+            if let Some(mut expansion) = self.macros.expand(&before) {
+                expansion.extend(typed.text);
+                return (expansion, true);
             }
         }
-
-        (self.handle_non_vn_word(event), true)
+        (self.end_word(typed, &before), true)
     }
 
-    /// Expand a macro key to its value, applying the typed key's case when
-    /// auto-capitalize is on (all-lower → lower, all-upper → upper).
-    fn expand_macro(&self, key: &str) -> String {
-        let value = self.macros.get(key).unwrap_or_default().to_string();
-        if !self.flags().contains(IBFlags::AUTO_CAPITALIZE_MACRO) {
-            return value;
-        }
-        match macro_case(key) {
-            MacroCase::AllLower => value.to_lowercase(),
-            MacroCase::AllUpper => value.to_uppercase(),
-            MacroCase::Mixed => value,
-        }
+    /// Mark a word boundary in the composer after a literal bracket key, so
+    /// the next key starts a new word.
+    fn start_new_word(&mut self) {
+        self.engine.remove_last_char(false);
+        self.engine.process_key(' ', Mode::ENGLISH);
     }
 
-    /// The macro expansion for the current buffer, if it is a complete macro key.
-    fn macro_text(&self) -> Option<String> {
+    /// The macro expansion for the current buffer, if it is a whole macro key.
+    fn macro_expansion(&self) -> Option<String> {
         if !self.flags().contains(IBFlags::MACRO_ENABLED) {
             return None;
         }
-        let text = self.processed(Mode::PUNCTUATION);
-        self.macros.has_key(&text).then(|| self.expand_macro(&text))
+        self.macros.expand(&self.processed(Mode::PUNCTUATION))
     }
 
-    fn handle_non_vn_word(&mut self, event: KeyEvent) -> String {
-        let key = char::from_u32(event.keysym).unwrap_or('\0');
-        let is_printable = self.is_printable_key(event.modifiers, event.keysym);
-        let old_text = self.preedit_string();
-        let key_s = if is_printable {
-            key.to_string()
-        } else {
-            String::new()
-        };
-
-        if has_any_vietnamese_rune(&old_text) && self.must_fallback_to_english() {
+    /// End the word on a key the composer can't take. Returns the text to
+    /// commit: the word (restored to raw keystrokes if it is not Vietnamese)
+    /// followed by the key, if it types anything.
+    fn end_word(&mut self, typed: Typed, before: &str) -> String {
+        let mut text = if has_any_vietnamese_rune(before) && self.is_not_vietnamese() {
             self.engine.restore_last_word(false);
-            let new_text = self.processed(Mode::PUNCTUATION | Mode::ENGLISH) + &key_s;
-            if is_printable {
-                self.engine.process_key(key, Mode::ENGLISH);
-            }
-            return new_text;
-        }
-        if is_printable {
+            self.processed(Mode::PUNCTUATION)
+        } else {
+            before.to_string()
+        };
+        if let Some(key) = typed.text {
             self.engine.process_key(key, Mode::ENGLISH);
+            text.push(key);
         }
-        format!("{old_text}{key_s}")
+        text
     }
 
     fn update_preedit(&self, text: &str) -> Vec<Action> {
@@ -389,111 +450,74 @@ impl Session {
         }]
     }
 
-    fn commit_and_reset(&mut self, s: &str) -> Vec<Action> {
-        let mut actions = vec![Action::HidePreedit];
-        let committed = self.encode_text(s);
-        if !committed.is_empty() {
-            actions.push(Action::CommitText(committed));
-        }
+    /// Commit `text` (if any), hide the preedit and clear the composer.
+    fn commit_and_reset(&mut self, text: &str, order: CommitOrder) -> Vec<Action> {
+        let commit = Some(self.encode_text(text))
+            .filter(|t| !t.is_empty())
+            .map(Action::CommitText);
         self.engine.reset();
-        actions
+        let hide = Some(Action::HidePreedit);
+        match order {
+            CommitOrder::CommitFirst => commit.into_iter().chain(hide).collect(),
+            CommitOrder::HideFirst => hide.into_iter().chain(commit).collect(),
+        }
     }
 
-    fn commit_and_reset_for_word_break(&mut self, s: &str, is_word_break: bool) -> Vec<Action> {
-        let committed = self.encode_text(s);
+    /// Rewrite the client's text from `old` to `new`: delete the trailing
+    /// characters that changed and commit the new ones, in the output charset.
+    fn rewrite_client_text(&self, old: &str, new: &str) -> Vec<Action> {
+        let old = self.encode_text(old);
+        let new = self.encode_text(new);
+        let (n_delete, suffix) = diff_suffix(&old, &new);
         let mut actions = Vec::new();
-        // Some clients (e.g. FB Messenger) need the commit before the preedit
-        // is hidden, or the first word is lost.
-        if self.flags().contains(IBFlags::WORKAROUND_FB_MESSENGER) || is_word_break {
-            if !committed.is_empty() {
-                actions.push(Action::CommitText(committed));
-            }
-            actions.push(Action::HidePreedit);
-        } else {
-            actions.push(Action::HidePreedit);
-            if !committed.is_empty() {
-                actions.push(Action::CommitText(committed));
-            }
-        }
-        self.engine.reset();
-        actions
-    }
-
-    /// Surrounding-text delivery: instead of showing preedit, commit the
-    /// composition incrementally and rewrite it via DeleteSurroundingText as it
-    /// changes — for clients that handle surrounding text but not preedit well.
-    fn process_key_surrounding(&mut self, event: KeyEvent) -> (bool, Vec<Action>) {
-        let keyval = event.keysym;
-        // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
-        // word, switch tab): they end the word like any other shortcut.
-        let edits = event.modifiers.allows_text();
-        let raw_key_len = self.raw_key_len();
-        let key = char::from_u32(keyval).unwrap_or('\0');
-        // The text currently in the client equals the composition we last sent.
-        let old_text = self.preedit_string();
-
-        if !self.engine.can_process_key(key)
-            && raw_key_len == 0
-            && !self.flags().contains(IBFlags::MACRO_ENABLED)
-        {
-            return (false, Vec::new());
-        }
-
-        if keyval == keysyms::BACKSPACE && edits {
-            if raw_key_len > 0 {
-                self.engine.remove_last_char(true);
-                let new_text = self.preedit_string();
-                return (true, self.update_previous_text(&old_text, &new_text));
-            }
-            // Nothing composed: let the client delete a real character.
-            return (false, Vec::new());
-        }
-
-        if keyval == keysyms::TAB && edits {
-            self.engine.reset();
-            return (false, Vec::new());
-        }
-
-        let (new_text, is_word_break) = self.commit_text(event);
-        let is_printable = self.is_printable_key(event.modifiers, keyval);
-        let actions = self.update_previous_text(&old_text, &new_text);
-        if is_word_break {
-            self.engine.reset();
-        }
-        (is_printable, actions)
-    }
-
-    /// Rewrite the client text from `old` to `new` (both composed): delete the
-    /// changed trailing characters and commit the new ones, in the charset.
-    fn update_previous_text(&self, old: &str, new: &str) -> Vec<Action> {
-        let old_enc = self.encode_text(old);
-        let new_enc = self.encode_text(new);
-        let (suffix, n_backspace) = offset_runes(&new_enc, &old_enc);
-        let mut actions = Vec::new();
-        if n_backspace > 0 {
-            actions.push(self.send_backspace(n_backspace));
+        if n_delete > 0 {
+            actions.push(Action::DeleteSurroundingText {
+                offset: -(n_delete as i32),
+                nchars: n_delete,
+            });
         }
         if !suffix.is_empty() {
             actions.push(Action::CommitText(suffix.to_string()));
         }
         actions
     }
-
-    /// Delete `n` characters before the cursor for the active input mode.
-    fn send_backspace(&self, n: u32) -> Action {
-        Action::DeleteSurroundingText {
-            offset: -(n as i32),
-            nchars: n,
-        }
-    }
 }
 
-/// Common-prefix diff: the differing suffix of `new`, and how many trailing
-/// characters of `old` to delete to reach it.
-fn offset_runes<'a>(new: &'a str, old: &str) -> (&'a str, u32) {
-    // Walk both char streams in lockstep over their common prefix, without
-    // collecting either into a `Vec<char>`. `split` is the byte offset in `new`
-    // where the differing suffix begins; `matched` counts the shared prefix runes.
+/// The result for a key the session leaves to the client untouched.
+const PASS_THROUGH: (bool, Vec<Action>) = (false, Vec::new());
+
+/// A key as the composer sees it.
+#[derive(Clone, Copy)]
+struct Typed {
+    /// The character the key types, if it types one: a key the composer takes
+    /// or a word-break symbol, with no Control/Alt/Super held.
+    text: Option<char>,
+    /// Whether the composer takes the key (a letter or one of the input
+    /// method's keys), whatever modifiers are held.
+    composable: bool,
+    caps_lock: bool,
+}
+
+/// Backspace or Tab pressed without a command modifier.
+#[derive(Clone, Copy)]
+enum Edit {
+    Backspace,
+    Tab,
+}
+
+/// The order of the commit and the preedit hide when a word ends.
+#[derive(Clone, Copy)]
+enum CommitOrder {
+    HideFirst,
+    CommitFirst,
+}
+
+/// Common-prefix diff: how many trailing characters of `old` to delete, and
+/// the suffix of `new` to add, to turn `old` into `new`.
+fn diff_suffix<'a>(old: &str, new: &'a str) -> (u32, &'a str) {
+    // Walk both char streams in lockstep over their common prefix. `split` is
+    // the byte offset in `new` where the differing suffix begins; `matched`
+    // counts the shared prefix characters.
     let mut new_it = new.char_indices();
     let mut old_it = old.chars();
     let mut split = new.len();
@@ -508,9 +532,9 @@ fn offset_runes<'a>(new: &'a str, old: &str) -> (&'a str, u32) {
             (None, _) => break,
         }
     }
-    // Every `old` rune past the common prefix must be deleted to reach `new`.
-    let n_backspace = (old.chars().count() - matched) as u32;
-    (&new[split..], n_backspace)
+    // Every `old` character past the common prefix must be deleted.
+    let n_delete = (old.chars().count() - matched) as u32;
+    (n_delete, &new[split..])
 }
 
 /// The composer for `config`, falling back to Telex if its input method is
@@ -530,26 +554,6 @@ fn build_macros(config: &Config) -> MacroTable {
         MacroTable::from_entries(&config.macros, auto_cap)
     } else {
         MacroTable::empty(auto_cap)
-    }
-}
-
-enum MacroCase {
-    AllLower,
-    AllUpper,
-    Mixed,
-}
-
-/// The letter case of a macro key, to mirror it onto the expansion.
-fn macro_case(key: &str) -> MacroCase {
-    let letters: Vec<char> = key.chars().filter(|c| c.is_alphabetic()).collect();
-    if letters.is_empty() {
-        MacroCase::Mixed
-    } else if letters.iter().all(|c| c.is_lowercase()) {
-        MacroCase::AllLower
-    } else if letters.iter().all(|c| c.is_uppercase()) {
-        MacroCase::AllUpper
-    } else {
-        MacroCase::Mixed
     }
 }
 
@@ -768,23 +772,23 @@ mod tests {
         };
         let mut s = session_with(cfg);
         s.macros = MacroTable::from_pairs(&[("vn", "Vietnam")], true);
-        assert_eq!(s.expand_macro("vn"), "vietnam"); // all-lower key → lower
-        assert_eq!(s.expand_macro("VN"), "VIETNAM"); // all-upper key → upper
-        assert_eq!(s.expand_macro("Vn"), "Vietnam"); // mixed → unchanged
+        assert_eq!(s.macros.expand("vn").as_deref(), Some("vietnam")); // all-lower key → lower
+        assert_eq!(s.macros.expand("VN").as_deref(), Some("VIETNAM")); // all-upper key → upper
+        assert_eq!(s.macros.expand("Vn").as_deref(), Some("Vietnam")); // mixed → unchanged
     }
 
     #[test]
     fn set_config_switches_input_method_and_macros() {
         let mut s = session();
-        s.set_config(Config {
+        let _ = s.set_config(Config {
             input_method: "VNI".to_string(),
             ib_flags: IBFlags::STD | IBFlags::MACRO_ENABLED,
             macros: vec![("vn".to_string(), "Vietnam".to_string())],
             ..Config::default()
         });
         assert_eq!(s.config().input_method, "VNI");
-        assert_eq!(s.expand_macro("vn"), "vietnam");
-        s.set_config(Config {
+        assert_eq!(s.macros.expand("vn").as_deref(), Some("vietnam"));
+        let _ = s.set_config(Config {
             input_method: "VNI".to_string(),
             ..Config::default()
         });
@@ -809,11 +813,31 @@ mod tests {
     }
 
     #[test]
-    fn offset_runes_computes_diff() {
-        assert_eq!(offset_runes("á", "a"), ("á", 1));
-        assert_eq!(offset_runes("tiếng ", "tiếng"), (" ", 0));
-        assert_eq!(offset_runes("", "a"), ("", 1));
-        assert_eq!(offset_runes("abc", "abc"), ("", 0));
+    fn bracket_keys_type_a_letter_then_undo_to_a_literal() {
+        let mut s = session_with(Config {
+            input_method: "Telex 2".to_string(),
+            ..Config::default()
+        });
+        // `[` types ơ; typed again it becomes a literal bracket and ends the word.
+        assert_eq!(preedit_of(&type_keys(&mut s, "t[")), Some("tơ"));
+        assert!(commits(&type_keys(&mut s, "["), "t["));
+        // Where the letter cannot follow, the key stays literal.
+        assert!(commits(&type_keys(&mut s, "f]"), "f]"));
+    }
+
+    #[test]
+    fn unicode_keysyms_are_read_as_their_character() {
+        let (handled, actions) = session().process_key(KeyEvent::press(0x0100_1ea1));
+        assert!(handled);
+        assert_eq!(preedit_of(&actions), Some("ạ"));
+    }
+
+    #[test]
+    fn diff_suffix_deletes_then_adds() {
+        assert_eq!(diff_suffix("a", "á"), (1, "á"));
+        assert_eq!(diff_suffix("tiếng", "tiếng "), (0, " "));
+        assert_eq!(diff_suffix("a", ""), (1, ""));
+        assert_eq!(diff_suffix("abc", "abc"), (0, ""));
     }
 
     #[test]
