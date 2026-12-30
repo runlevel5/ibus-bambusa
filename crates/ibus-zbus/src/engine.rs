@@ -25,11 +25,8 @@ enum Cmd {
         state: u32,
         reply: oneshot::Sender<bool>,
     },
-    FocusIn,
-    FocusOut,
-    Reset,
-    Enable,
-    Disable,
+    /// A call that carries no arguments: just the handler method to run.
+    Simple(fn(&mut dyn EngineHandler) -> Vec<Action>),
     SetSurroundingText {
         text: String,
         cursor: u32,
@@ -44,10 +41,6 @@ enum Cmd {
         button: u32,
         state: u32,
     },
-    PageUp,
-    PageDown,
-    CursorUp,
-    CursorDown,
     Destroy,
 }
 
@@ -62,6 +55,9 @@ struct Actor {
     /// Held only for its `Drop`: releases the factory's live-engine slot when the
     /// actor task ends (clean destroy, channel close, or panic).
     _live: Box<dyn Send>,
+    /// Whether a failed signal has already been reported. A broken connection
+    /// fails every signal, so only the first is logged.
+    emit_failed: bool,
 }
 
 impl Actor {
@@ -78,15 +74,10 @@ impl Actor {
                     self.emit_all(actions).await;
                     let _ = reply.send(handled);
                 }
-                Cmd::FocusIn => self.emit_handler(|h| h.focus_in()).await,
-                Cmd::FocusOut => self.emit_handler(|h| h.focus_out()).await,
-                Cmd::Reset => self.emit_handler(|h| h.reset()).await,
-                Cmd::Enable => self.emit_handler(|h| h.enable()).await,
-                Cmd::Disable => self.emit_handler(|h| h.disable()).await,
-                Cmd::PageUp => self.emit_handler(|h| h.page_up()).await,
-                Cmd::PageDown => self.emit_handler(|h| h.page_down()).await,
-                Cmd::CursorUp => self.emit_handler(|h| h.cursor_up()).await,
-                Cmd::CursorDown => self.emit_handler(|h| h.cursor_down()).await,
+                Cmd::Simple(call) => {
+                    let actions = call(self.handler.as_mut());
+                    self.emit_all(actions).await;
+                }
                 Cmd::SetSurroundingText {
                     text,
                     cursor,
@@ -115,22 +106,29 @@ impl Actor {
         // process lifetime. This runs in the actor task, not inside the `destroy`
         // method handler, so it can't deadlock on the interface lock. `_live`
         // drops with `self`, releasing the factory's live-engine slot.
-        let _ = self
+        if let Err(err) = self
             .conn
             .object_server()
             .remove::<EngineInterface, _>(self.path.clone())
-            .await;
-    }
-
-    async fn emit_handler(&mut self, f: impl FnOnce(&mut dyn EngineHandler) -> Vec<Action>) {
-        let actions = f(self.handler.as_mut());
-        self.emit_all(actions).await;
+            .await
+        {
+            eprintln!(
+                "ibus-zbus: could not unregister {}: {err}",
+                self.path.as_str()
+            );
+        }
     }
 
     async fn emit_all(&mut self, actions: Vec<Action>) {
         for action in actions {
+            let signal = action.signal_name();
             // A failed emission (e.g. client gone) shouldn't kill the engine.
-            let _ = self.emit(action).await;
+            if let Err(err) = self.emit(action).await
+                && !self.emit_failed
+            {
+                self.emit_failed = true;
+                eprintln!("ibus-zbus: could not emit {signal}: {err}");
+            }
         }
     }
 
@@ -189,15 +187,15 @@ impl Actor {
 }
 
 /// The exported `org.freedesktop.IBus.Engine` object: a thin forwarder.
-pub struct EngineInterface {
+pub(crate) struct EngineInterface {
     cmds: mpsc::Sender<Cmd>,
 }
 
 impl EngineInterface {
-    /// Build the interface object plus an actor driving `handler`, emitting via
-    /// `emitter`. Spawn `actor.run(rx)` on the runtime; serve the returned
+    /// Build the interface object plus the future that drives `handler` and
+    /// emits via `emitter`. Spawn the future on the runtime; serve the returned
     /// interface at the object path `emitter` was created for.
-    pub fn new(
+    pub(crate) fn new(
         handler: Box<dyn EngineHandler>,
         emitter: SignalEmitter<'static>,
         conn: Connection,
@@ -211,20 +209,26 @@ impl EngineInterface {
             conn,
             path,
             _live: live,
+            emit_failed: false,
         };
         (Self { cmds: tx }, actor.run(rx))
     }
 
+    /// Queue `cmd` for the actor. The actor is gone once the engine has been
+    /// destroyed; a call that arrives after that is dropped.
     async fn send(&self, cmd: Cmd) {
         let _ = self.cmds.send(cmd).await;
     }
+
+    async fn call(&self, method: fn(&mut dyn EngineHandler) -> Vec<Action>) {
+        self.send(Cmd::Simple(method)).await;
+    }
 }
 
-fn variant_text(value: Variant<'_>) -> String {
-    OwnedVariant::try_from(value)
-        .ok()
-        .and_then(|owned| IBusText::try_from(owned).ok())
-        .map_or_default(|t| t.text)
+/// The string inside a serialised `IBusText`, or `None` if `value` is not one.
+fn variant_text(value: Variant<'_>) -> Option<String> {
+    let owned = OwnedVariant::try_from(value).ok()?;
+    Some(IBusText::try_from(owned).ok()?.text)
 }
 
 #[zbus::interface(name = "org.freedesktop.IBus.Engine", spawn = false)]
@@ -248,28 +252,32 @@ impl EngineInterface {
     }
 
     async fn focus_in(&self) {
-        self.send(Cmd::FocusIn).await;
+        self.call(|h| h.focus_in()).await;
     }
 
     async fn focus_out(&self) {
-        self.send(Cmd::FocusOut).await;
+        self.call(|h| h.focus_out()).await;
     }
 
     async fn reset(&self) {
-        self.send(Cmd::Reset).await;
+        self.call(|h| h.reset()).await;
     }
 
     async fn enable(&self) {
-        self.send(Cmd::Enable).await;
+        self.call(|h| h.enable()).await;
     }
 
     async fn disable(&self) {
-        self.send(Cmd::Disable).await;
+        self.call(|h| h.disable()).await;
     }
 
     async fn set_surrounding_text(&self, text: Variant<'_>, cursor_index: u32, anchor_pos: u32) {
+        let Some(text) = variant_text(text) else {
+            eprintln!("ibus-zbus: SetSurroundingText: the text is not an IBusText");
+            return;
+        };
         self.send(Cmd::SetSurroundingText {
-            text: variant_text(text),
+            text,
             cursor: cursor_index,
             anchor: anchor_pos,
         })
@@ -296,19 +304,19 @@ impl EngineInterface {
     }
 
     async fn page_up(&self) {
-        self.send(Cmd::PageUp).await;
+        self.call(|h| h.page_up()).await;
     }
 
     async fn page_down(&self) {
-        self.send(Cmd::PageDown).await;
+        self.call(|h| h.page_down()).await;
     }
 
     async fn cursor_up(&self) {
-        self.send(Cmd::CursorUp).await;
+        self.call(|h| h.cursor_up()).await;
     }
 
     async fn cursor_down(&self) {
-        self.send(Cmd::CursorDown).await;
+        self.call(|h| h.cursor_down()).await;
     }
 
     async fn destroy(&self) {

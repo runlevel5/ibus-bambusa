@@ -50,6 +50,27 @@ pub enum Action {
     RequireSurroundingText,
 }
 
+impl Action {
+    /// The IBus signal this action is emitted as. Used in diagnostics in place
+    /// of the action itself, which may hold the text being typed.
+    pub(crate) fn signal_name(&self) -> &'static str {
+        match self {
+            Action::CommitText(_) => "CommitText",
+            Action::UpdatePreedit { .. } => "UpdatePreeditText",
+            Action::HidePreedit => "HidePreeditText",
+            Action::ForwardKeyEvent { .. } => "ForwardKeyEvent",
+            Action::DeleteSurroundingText { .. } => "DeleteSurroundingText",
+            Action::UpdateAuxiliaryText { .. } => "UpdateAuxiliaryText",
+            Action::HideAuxiliaryText => "HideAuxiliaryText",
+            Action::UpdateLookupTable { .. } => "UpdateLookupTable",
+            Action::HideLookupTable => "HideLookupTable",
+            Action::RegisterProperties(_) => "RegisterProperties",
+            Action::UpdateProperty(_) => "UpdateProperty",
+            Action::RequireSurroundingText => "RequireSurroundingText",
+        }
+    }
+}
+
 /// The behaviour behind an IBus engine instance.
 ///
 /// Every method returns the [`Action`]s to emit. `process_key_event` also
@@ -103,48 +124,22 @@ pub trait EngineHandler: Send {
     }
 }
 
-/// A trivial handler that commits the typed ASCII character — used to prove the
-/// binding end to end before the real engine is wired in.
-#[derive(Debug, Default)]
-pub struct EchoHandler;
-
-impl EngineHandler for EchoHandler {
-    fn process_key_event(
-        &mut self,
-        keyval: u32,
-        _keycode: u32,
-        _state: u32,
-    ) -> (bool, Vec<Action>) {
-        match char::from_u32(keyval).filter(char::is_ascii_graphic) {
-            Some(c) => (true, vec![Action::CommitText(c.to_string())]),
-            None => (false, Vec::new()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn echo_commits_typed_char() {
-        let mut h = EchoHandler;
-        let (handled, actions) = h.process_key_event(0x61, 0, 0); // keysym 'a'
-        assert!(handled);
-        assert!(matches!(&actions[..], [Action::CommitText(s)] if s == "a"));
-    }
+    /// A handler that only implements the one required method.
+    struct Minimal;
 
-    #[test]
-    fn echo_ignores_non_graphic() {
-        let mut h = EchoHandler;
-        let (handled, actions) = h.process_key_event(0xff08, 0, 0); // BackSpace keysym
-        assert!(!handled);
-        assert!(actions.is_empty());
+    impl EngineHandler for Minimal {
+        fn process_key_event(&mut self, _: u32, _: u32, _: u32) -> (bool, Vec<Action>) {
+            (false, Vec::new())
+        }
     }
 
     #[test]
     fn default_methods_are_noops() {
-        let mut h = EchoHandler;
+        let mut h = Minimal;
         assert!(h.focus_in().is_empty());
         assert!(h.reset().is_empty());
         assert!(h.set_surrounding_text("x".into(), 0, 0).is_empty());
