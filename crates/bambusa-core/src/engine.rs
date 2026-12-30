@@ -6,7 +6,7 @@ use crate::mode::{EngineFlags, Mode};
 use crate::transform::{
     IdGen, Retarget, Transformation, break_composition, by_id, extract_last_syllable,
     extract_last_word, extract_last_word_with_punctuation_marks, find_last_appending_trans,
-    find_target_by_rules, generate_fallback_transformations, generate_transformations,
+    find_target, generate_fallback_transformations, generate_transformations,
     is_valid as composition_is_valid, matches_uoh_tail, new_appending_trans,
     refresh_last_tone_target,
 };
@@ -193,14 +193,13 @@ impl BambusaEngine {
 
     /// The `uow` typing shortcut: a virtual horn rule targeting `u`/`o`.
     fn apply_uow_shortcut(&mut self, composition: &[Transformation]) -> Option<Transformation> {
-        let str = flatten(composition, Mode::TONELESS | Mode::LOWERCASE);
         let super_key = *self.input_method.super_keys.first()?;
+        let str = flatten(composition, Mode::TONELESS | Mode::LOWERCASE);
         if !matches_uoh_tail(&str) {
             return None;
         }
         let rules = self.input_method.rules_for_key(to_lower(super_key));
-        let (target, mut missing_rule) = find_target_by_rules(composition, rules, self.flags);
-        let target_id = target?;
+        let (target_id, mut missing_rule) = find_target(composition, rules, self.flags)?;
         missing_rule.key = '\0';
         Some(Transformation {
             id: self.ids.next_id(),

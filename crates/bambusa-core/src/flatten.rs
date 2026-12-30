@@ -160,14 +160,13 @@ pub(crate) fn flatten_appenders_into(
     }
 }
 
-/// The first character [`flatten`] would emit, without allocating. Used by the
-/// word-boundary scans that only need to inspect the leading character.
-pub(crate) fn first_char(composition: &[Transformation], mode: Mode) -> Option<char> {
-    let english = mode.contains(Mode::ENGLISH);
-    composition
-        .iter()
-        .find(|trans| is_emitted(trans, english))
-        .map(|trans| resolve_char(composition, None, trans, mode))
+/// The character the transformation at `index` emits under `mode`, or `None`
+/// if it emits nothing (an effect, or a virtual key in English mode). Lets the
+/// word-boundary scans inspect one position without flattening.
+pub(crate) fn char_at(composition: &[Transformation], index: usize, mode: Mode) -> Option<char> {
+    let trans = &composition[index];
+    is_emitted(trans, mode.contains(Mode::ENGLISH))
+        .then(|| resolve_char(&composition[index..], None, trans, mode))
 }
 
 #[cfg(test)]
