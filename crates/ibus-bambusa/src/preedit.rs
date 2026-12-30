@@ -9,7 +9,7 @@ use bambusa_session::{Action as SessionAction, Config, Dictionary, KeyEvent, Mod
 use ibus_zbus::{Action, EngineHandler, IBusPropList, IBusProperty};
 
 use crate::i18n::gettext;
-use crate::keysyms;
+use crate::masks;
 
 /// Composes Vietnamese text and renders it through IBus preedit.
 pub struct PreeditHandler {
@@ -63,21 +63,21 @@ impl PreeditHandler {
 fn key_event(keyval: u32, state: u32) -> KeyEvent {
     let mut modifiers = Modifiers::empty();
     for (mask, modifier) in [
-        (keysyms::LOCK_MASK, Modifiers::CAPS_LOCK),
-        (keysyms::CONTROL_MASK, Modifiers::CONTROL),
-        (keysyms::MOD1_MASK, Modifiers::ALT),
+        (masks::LOCK_MASK, Modifiers::CAPS_LOCK),
+        (masks::CONTROL_MASK, Modifiers::CONTROL),
+        (masks::MOD1_MASK, Modifiers::ALT),
         (
-            keysyms::MOD4_MASK | keysyms::SUPER_MASK | keysyms::HYPER_MASK | keysyms::META_MASK,
+            masks::MOD4_MASK | masks::SUPER_MASK | masks::HYPER_MASK | masks::META_MASK,
             Modifiers::SUPER,
         ),
-        (keysyms::IGNORED_MASK, Modifiers::IGNORED),
+        (masks::IGNORED_MASK, Modifiers::IGNORED),
     ] {
         modifiers.set(modifier, state & mask != 0);
     }
     KeyEvent {
         keysym: keyval,
         modifiers,
-        released: state & keysyms::RELEASE_MASK != 0,
+        released: state & masks::RELEASE_MASK != 0,
     }
 }
 
@@ -88,17 +88,14 @@ fn to_ibus(actions: Vec<SessionAction>) -> Vec<Action> {
     for action in actions {
         match action {
             SessionAction::CommitText(text) => out.push(Action::CommitText(text)),
-            SessionAction::UpdatePreedit {
-                text,
-                cursor_pos,
-                visible,
-                underline,
-            } => out.push(Action::UpdatePreedit {
-                text,
-                cursor_pos,
-                visible,
-                underline,
-            }),
+            SessionAction::UpdatePreedit { text, underline } => {
+                out.push(Action::UpdatePreedit {
+                    cursor_pos: text.chars().count() as u32,
+                    text,
+                    visible: true,
+                    underline,
+                });
+            }
             SessionAction::HidePreedit => {
                 out.push(Action::HidePreedit);
                 out.push(Action::HideAuxiliaryText);
@@ -155,21 +152,21 @@ mod tests {
     #[test]
     fn translates_ibus_modifier_state() {
         assert_eq!(key_event(0x61, 0), KeyEvent::press(0x61));
-        assert!(key_event(0x61, keysyms::RELEASE_MASK).released);
+        assert!(key_event(0x61, masks::RELEASE_MASK).released);
         assert_eq!(
-            key_event(0x61, keysyms::LOCK_MASK | keysyms::CONTROL_MASK).modifiers,
+            key_event(0x61, masks::LOCK_MASK | masks::CONTROL_MASK).modifiers,
             Modifiers::CAPS_LOCK | Modifiers::CONTROL
         );
         for mask in [
-            keysyms::MOD4_MASK,
-            keysyms::SUPER_MASK,
-            keysyms::HYPER_MASK,
-            keysyms::META_MASK,
+            masks::MOD4_MASK,
+            masks::SUPER_MASK,
+            masks::HYPER_MASK,
+            masks::META_MASK,
         ] {
             assert_eq!(key_event(0x61, mask).modifiers, Modifiers::SUPER);
         }
         assert_eq!(
-            key_event(0x61, keysyms::FORWARD_MASK).modifiers,
+            key_event(0x61, masks::FORWARD_MASK).modifiers,
             Modifiers::IGNORED
         );
     }

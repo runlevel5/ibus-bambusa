@@ -8,7 +8,7 @@
 use bambusa_core::EngineFlags;
 use gio::prelude::*;
 
-use bambusa_session::{Config, IBFlags, InputMode};
+use bambusa_session::{Config, InputMode, SessionFlags};
 
 /// The GSettings schema id (and dconf path `/org/freedesktop/ibus/bambusa/`).
 pub const SCHEMA_ID: &str = "org.freedesktop.IBus.bambusa";
@@ -37,8 +37,6 @@ pub fn load() -> Config {
     let Some(settings) = open_settings() else {
         return Config::default();
     };
-    let d = Config::default();
-
     let mut engine_flags = EngineFlags::empty();
     engine_flags.set(
         EngineFlags::FREE_TONE_MARKING,
@@ -51,22 +49,31 @@ pub fn load() -> Config {
         !settings.boolean(keys::MODERN_TONE_STYLE),
     );
 
-    let mut ib_flags = IBFlags::empty();
+    let mut flags = SessionFlags::empty();
     for (key, flag) in [
-        (keys::SPELL_CHECK, IBFlags::SPELL_CHECK_ENABLED),
-        (keys::SPELL_CHECK_RULES, IBFlags::SPELL_CHECK_WITH_RULES),
-        (keys::SPELL_CHECK_DICTS, IBFlags::SPELL_CHECK_WITH_DICTS),
-        (keys::AUTO_RESTORE_NON_VN, IBFlags::AUTO_NON_VN_RESTORE),
-        (keys::DD_FREE_STYLE, IBFlags::DD_FREE_STYLE),
-        (keys::HIDE_UNDERLINE, IBFlags::NO_UNDERLINE),
-        (keys::MACROS_ENABLED, IBFlags::MACRO_ENABLED),
-        (keys::AUTO_CAPITALIZE_MACROS, IBFlags::AUTO_CAPITALIZE_MACRO),
+        (keys::SPELL_CHECK, SessionFlags::SPELL_CHECK_ENABLED),
+        (
+            keys::SPELL_CHECK_RULES,
+            SessionFlags::SPELL_CHECK_WITH_RULES,
+        ),
+        (
+            keys::SPELL_CHECK_DICTS,
+            SessionFlags::SPELL_CHECK_WITH_DICTS,
+        ),
+        (keys::AUTO_RESTORE_NON_VN, SessionFlags::AUTO_NON_VN_RESTORE),
+        (keys::DD_FREE_STYLE, SessionFlags::DD_FREE_STYLE),
+        (keys::HIDE_UNDERLINE, SessionFlags::NO_UNDERLINE),
+        (keys::MACROS_ENABLED, SessionFlags::MACRO_ENABLED),
+        (
+            keys::AUTO_CAPITALIZE_MACROS,
+            SessionFlags::AUTO_CAPITALIZE_MACRO,
+        ),
         (
             keys::WORKAROUND_FB_MESSENGER,
-            IBFlags::WORKAROUND_FB_MESSENGER,
+            SessionFlags::WORKAROUND_FB_MESSENGER,
         ),
     ] {
-        ib_flags.set(flag, settings.boolean(key));
+        flags.set(flag, settings.boolean(key));
     }
 
     let macros = settings
@@ -80,12 +87,12 @@ pub fn load() -> Config {
         .collect();
 
     Config {
-        input_method: d.input_method,
         output_charset: settings.string(keys::OUTPUT_CHARSET).to_string(),
         engine_flags,
-        ib_flags,
+        flags,
         input_mode: InputMode::from_stored(settings.enum_(keys::INPUT_MODE)),
         macros,
+        ..Config::default()
     }
 }
 

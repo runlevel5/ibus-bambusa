@@ -1,9 +1,9 @@
 //! The ibus-bambusa engine binary: connects to IBus and serves a factory whose
-//! engines compose Vietnamese in preedit mode.
+//! engines compose Vietnamese.
 
 mod engines;
 mod i18n;
-mod keysyms;
+mod masks;
 mod preedit;
 
 use std::path::PathBuf;

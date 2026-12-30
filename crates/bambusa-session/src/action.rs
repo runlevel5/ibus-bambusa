@@ -5,12 +5,9 @@
 pub enum Action {
     /// Commit finalized text to the client.
     CommitText(String),
-    /// Show/replace the in-progress preedit text.
+    /// Show/replace the in-progress preedit text, with the cursor at its end.
     UpdatePreedit {
         text: String,
-        /// Cursor position within `text`, in characters.
-        cursor_pos: u32,
-        visible: bool,
         /// Whether to draw the single underline beneath the preedit.
         underline: bool,
     },

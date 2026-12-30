@@ -67,6 +67,18 @@ pub struct KeyEvent {
 }
 
 impl KeyEvent {
+    /// The character this key's keysym stands for, if any. Keysyms below the
+    /// function-key block are Unicode code points; `0x0100_0000 + code point`
+    /// is the explicit Unicode form. Function, keypad and modifier keysyms
+    /// stand for no character.
+    pub fn to_char(self) -> Option<char> {
+        match self.keysym {
+            0x0100_0000..=0x0110_ffff => char::from_u32(self.keysym - 0x0100_0000),
+            0xfd00..=0xffff => None,
+            keysym => char::from_u32(keysym),
+        }
+    }
+
     /// A key press with no modifiers held.
     pub fn press(keysym: u32) -> Self {
         Self {
@@ -80,6 +92,16 @@ impl KeyEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keysyms_map_to_characters() {
+        assert_eq!(KeyEvent::press(0x61).to_char(), Some('a'));
+        assert_eq!(KeyEvent::press(0xe0).to_char(), Some('à'));
+        assert_eq!(KeyEvent::press(0x0100_1ea1).to_char(), Some('ạ'));
+        for function_key in [keysyms::BACKSPACE, keysyms::TAB, 0xff0d, 0xff51, 0xffb1] {
+            assert_eq!(KeyEvent::press(function_key).to_char(), None);
+        }
+    }
 
     #[test]
     fn command_modifiers_suppress_text() {

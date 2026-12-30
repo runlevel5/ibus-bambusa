@@ -48,16 +48,25 @@ impl MacroTable {
         }
     }
 
-    /// The raw expansion for `key`, or `None` if there is no such macro.
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.table
-            .get(&self.norm(key))
-            .map(String::as_str)
-            .filter(|s| !s.is_empty())
-    }
-
-    pub fn has_key(&self, key: &str) -> bool {
-        self.get(key).is_some()
+    /// The expansion for the typed `key`, or `None` if it is not a macro.
+    /// With auto-capitalize on, the expansion follows the case of what was
+    /// typed: all lower-case gives lower-case, all upper-case gives upper-case,
+    /// anything else leaves it as stored.
+    pub fn expand(&self, key: &str) -> Option<String> {
+        let value = self.table.get(self.norm(key).as_str())?;
+        if !self.auto_capitalize {
+            return Some(value.clone());
+        }
+        let mut letters = key.chars().filter(|c| c.is_alphabetic()).peekable();
+        Some(if letters.peek().is_none() {
+            value.clone()
+        } else if letters.clone().all(char::is_lowercase) {
+            value.to_lowercase()
+        } else if letters.all(char::is_uppercase) {
+            value.to_uppercase()
+        } else {
+            value.clone()
+        })
     }
 
     /// Whether `key` is a macro key or the prefix of one (so we keep buffering).
