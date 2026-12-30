@@ -76,24 +76,47 @@ pub fn load() -> Config {
         flags.set(flag, settings.boolean(key));
     }
 
-    let macros = settings
-        .strv(keys::MACROS)
-        .iter()
-        .filter_map(|s| {
-            s.split_once(':')
-                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        })
-        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
-        .collect();
-
     Config {
         output_charset: settings.string(keys::OUTPUT_CHARSET).to_string(),
         engine_flags,
         flags,
         input_mode: InputMode::from_stored(settings.enum_(keys::INPUT_MODE)),
-        macros,
+        macros: read_macros(&settings),
         ..Config::default()
     }
+}
+
+/// Parse one stored macro, `shortcut:expansion`. Both parts are trimmed and
+/// must be non-empty; the shortcut ends at the first colon.
+pub fn parse_macro(entry: &str) -> Option<(String, String)> {
+    let (shortcut, expansion) = entry.split_once(':')?;
+    let (shortcut, expansion) = (shortcut.trim(), expansion.trim());
+    (!shortcut.is_empty() && !expansion.is_empty())
+        .then(|| (shortcut.to_string(), expansion.to_string()))
+}
+
+/// One macro in the form [`parse_macro`] reads.
+pub fn format_macro(shortcut: &str, expansion: &str) -> String {
+    format!("{shortcut}:{expansion}")
+}
+
+/// The stored macros as `(shortcut, expansion)` pairs, skipping malformed
+/// entries.
+pub fn read_macros(settings: &gio::Settings) -> Vec<(String, String)> {
+    settings
+        .strv(keys::MACROS)
+        .iter()
+        .filter_map(|entry| parse_macro(entry.as_str()))
+        .collect()
+}
+
+/// Store `macros`, replacing what was there.
+pub fn write_macros(
+    settings: &gio::Settings,
+    macros: &[(String, String)],
+) -> Result<(), gio::glib::BoolError> {
+    let entries: Vec<String> = macros.iter().map(|(k, v)| format_macro(k, v)).collect();
+    settings.set_strv(keys::MACROS, entries)
 }
 
 /// Open the GSettings for our schema, or `None` if it is not installed (so the
@@ -102,4 +125,29 @@ fn open_settings() -> Option<gio::Settings> {
     let source = gio::SettingsSchemaSource::default()?;
     source.lookup(SCHEMA_ID, true)?;
     Some(gio::Settings::new(SCHEMA_ID))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macros_round_trip_through_their_stored_form() {
+        assert_eq!(
+            parse_macro(&format_macro("vn", "Việt Nam")),
+            Some(("vn".to_string(), "Việt Nam".to_string()))
+        );
+        // The shortcut ends at the first colon; the expansion keeps the rest.
+        assert_eq!(
+            parse_macro(" url : https://example.org "),
+            Some(("url".to_string(), "https://example.org".to_string()))
+        );
+    }
+
+    #[test]
+    fn incomplete_macros_are_rejected() {
+        for entry in ["no colon", ":value", "key:", " : "] {
+            assert_eq!(parse_macro(entry), None, "{entry:?}");
+        }
+    }
 }
