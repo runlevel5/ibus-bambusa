@@ -13,6 +13,16 @@ pub enum InputMode {
 }
 
 impl InputMode {
+    /// Every mode, in the order a settings UI lists them.
+    pub const ALL: [InputMode; 2] = [InputMode::Preedit, InputMode::SurroundingText];
+
+    /// The integer this mode is stored as; the inverse of [`from_stored`].
+    ///
+    /// [`from_stored`]: InputMode::from_stored
+    pub fn to_stored(self) -> i32 {
+        self as i32
+    }
+
     /// Map a stored integer to a mode. The original engine's other modes
     /// (3–7) are not supported and fall back to preedit.
     pub fn from_stored(value: i32) -> Self {
@@ -66,6 +76,9 @@ mod tests {
         }
         assert_eq!(InputMode::from_stored(1), InputMode::Preedit);
         assert_eq!(InputMode::from_stored(2), InputMode::SurroundingText);
+        for mode in InputMode::ALL {
+            assert_eq!(InputMode::from_stored(mode.to_stored()), mode);
+        }
         assert_eq!(InputMode::from_stored(99), InputMode::Preedit);
     }
 

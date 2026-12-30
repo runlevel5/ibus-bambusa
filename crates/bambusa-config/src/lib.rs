@@ -5,4 +5,5 @@
 
 pub mod config;
 
-pub use config::{SCHEMA_ID, keys, load};
+pub use bambusa_session::InputMode;
+pub use config::{SCHEMA_ID, format_macro, keys, load, parse_macro, read_macros, write_macros};
