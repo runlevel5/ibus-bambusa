@@ -1,15 +1,11 @@
 //! The composition: an ordered list of [`Transformation`]s and the machinery
 //! that builds and edits it from keystrokes.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 use crate::flatten::{
     char_at, flatten, flatten_appenders_into, flatten_indices_into, flatten_with_extra,
 };
 use crate::mode::{EngineFlags, Mode};
-use crate::rules::{EffectType, Mark, Rule, Tone};
+use crate::rules::{Effect, Mark, Rule, Tone};
 use crate::spelling::is_valid_cvc;
 use crate::unicode_tables::{find_tone_from_char, is_alpha, is_space, is_vowel, to_lower};
 
@@ -47,12 +43,17 @@ impl IdGen {
     }
 }
 
-static REG_UOH_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(uơ|ưo)\p{L}+").unwrap());
-static REG_UH_O: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(ưo|ươ)").unwrap());
-
-/// Whether `s` ends in the `uơ`/`ưo` cluster that triggers the uow shortcut.
+/// Whether `s` has a half-horned `uơ`/`ưo` cluster followed by another
+/// letter, which triggers the uow shortcut.
 pub(crate) fn matches_uoh_tail(s: &str) -> bool {
-    REG_UOH_TAIL.is_match(s)
+    ["uơ", "ưo"].iter().any(|cluster| {
+        s.match_indices(cluster).any(|(i, _)| {
+            s[i + cluster.len()..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphabetic)
+        })
+    })
 }
 
 pub(crate) fn by_id(comp: &[Transformation], id: TransId) -> Option<&Transformation> {
@@ -72,7 +73,7 @@ fn temp_effect(target: Option<TransId>, rule: Rule) -> Transformation {
 pub(crate) fn find_last_appending_trans(comp: &[Transformation]) -> Option<TransId> {
     comp.iter()
         .rev()
-        .find(|t| t.rule.effect_type == EffectType::Appending)
+        .find(|t| t.rule.effect.is_append())
         .map(|t| t.id)
 }
 
@@ -86,7 +87,6 @@ pub(crate) fn new_appending_trans(
         rule: Rule {
             key,
             effect_on: key,
-            effect_type: EffectType::Appending,
             result: key,
             ..Default::default()
         },
@@ -102,7 +102,7 @@ fn generate_appending_trans(
     is_upper_case: bool,
 ) -> Transformation {
     for rule in rules {
-        if rule.key == lower_key && rule.effect_type == EffectType::Appending {
+        if rule.key == lower_key && rule.effect.is_append() {
             let mut rule = rule.clone();
             let upper = is_upper_case || rule.effect_on.is_uppercase();
             rule.effect_on = to_lower(rule.effect_on);
@@ -152,7 +152,7 @@ fn is_valid_buf(
     let split = cvc_split(comp, idx);
     // The most recent tone must be compatible with the final consonant.
     for trans in comp.iter().rev() {
-        if trans.rule.effect_type == EffectType::ToneTransformation {
+        if trans.rule.effect.is_tone() {
             let last_tone = trans.rule.tone();
             if !tone_compatible_with_lc(comp, split.lc(), last_tone, buf) {
                 return false;
@@ -200,15 +200,16 @@ fn tone_compatible_with_lc(
 }
 
 fn get_last_tone_transformation(comp: &[Transformation]) -> Option<usize> {
-    (0..comp.len()).rev().find(|&i| {
-        comp[i].rule.effect_type == EffectType::ToneTransformation && comp[i].target.is_some()
-    })
+    (0..comp.len())
+        .rev()
+        .find(|&i| comp[i].rule.effect.is_tone() && comp[i].target.is_some())
 }
 
-fn is_free(comp: &[Transformation], target: Option<TransId>, effect_type: EffectType) -> bool {
+/// Whether nothing in `comp` puts a tone on `target` yet.
+fn has_no_tone(comp: &[Transformation], target: Option<TransId>) -> bool {
     !comp
         .iter()
-        .any(|t| t.target == target && t.rule.effect_type == effect_type)
+        .any(|t| t.target == target && t.rule.effect.is_tone())
 }
 
 fn find_tone_target(comp: &[Transformation], std_style: bool) -> Option<TransId> {
@@ -234,7 +235,7 @@ fn find_tone_target_in(
             .vo()
             .iter()
             .copied()
-            .filter(|&i| comp[i].rule.effect_type == EffectType::Appending),
+            .filter(|&i| comp[i].rule.effect.is_append()),
     );
     let mark_mode = Mode::ENGLISH | Mode::LOWERCASE | Mode::TONELESS | Mode::MARKLESS;
     match vowels.len() {
@@ -479,10 +480,10 @@ fn find_mark_target(comp: &[Transformation], rules: &[Rule], str: &str) -> Optio
     for i in (0..comp.len()).rev() {
         let trans = &comp[i];
         for rule in rules {
-            if rule.effect_type != EffectType::MarkTransformation {
+            if !rule.effect.is_mark() {
                 continue;
             }
-            if trans.rule.result == rule.effect_on && rule.effect > 0 {
+            if trans.rule.result == rule.effect_on && rule.mark() != Mark::None {
                 let target = find_root_target(comp, trans.id);
                 let extra = temp_effect(Some(target), rule.clone());
                 if *str == flatten_with_extra(comp, &extra, Mode::VIETNAMESE) {
@@ -509,7 +510,7 @@ pub(crate) fn find_target(
 ) -> Option<(TransId, Rule)> {
     let str = flatten(comp, Mode::VIETNAMESE);
     for rule in rules {
-        if rule.effect_type != EffectType::ToneTransformation {
+        if !rule.effect.is_tone() {
             continue;
         }
         let mut target = tone_target_for(comp, rule, flags);
@@ -518,7 +519,7 @@ pub(crate) fn find_target(
             continue;
         }
         if rule.tone() == Tone::None
-            && is_free(comp, target, EffectType::ToneTransformation)
+            && has_no_tone(comp, target)
             && target.is_some_and(|tid| {
                 by_id(comp, tid).is_some_and(|t| find_tone_from_char(t.rule.result) == Tone::None)
             })
@@ -557,8 +558,8 @@ fn generate_undo_transformations(
 ) -> Vec<Transformation> {
     let mut out = Vec::new();
     for rule in rules {
-        match rule.effect_type {
-            EffectType::ToneTransformation => {
+        match rule.effect {
+            Effect::Tone(_) => {
                 let target = tone_target_for(comp, rule, flags);
                 if target.is_none() {
                     continue;
@@ -567,22 +568,20 @@ fn generate_undo_transformations(
                     id: ids.next_id(),
                     target,
                     rule: Rule {
-                        effect_type: EffectType::ToneTransformation,
-                        effect: 0,
+                        effect: Effect::Tone(Tone::None),
                         key: '\0',
                         ..Default::default()
                     },
                     is_upper_case: false,
                 });
             }
-            EffectType::MarkTransformation => {
+            Effect::Mark(_) => {
                 for i in (0..comp.len()).rev() {
                     if comp[i].rule.result == rule.effect_on {
                         let target = find_root_target(comp, comp[i].id);
                         let probe_rule = Rule {
                             key: '\0',
-                            effect_type: EffectType::MarkTransformation,
-                            effect: 0,
+                            effect: Effect::Mark(Mark::None),
                             ..Default::default()
                         };
                         let extra = temp_effect(Some(target), probe_rule.clone());
@@ -625,7 +624,7 @@ pub(crate) fn generate_transformations(
 
     // Double-typing an effect key undoes it (raw): w + w -> w.
     if let Some(last) = comp.last()
-        && last.rule.effect_type == EffectType::Appending
+        && last.rule.effect.is_append()
         && last.rule.key == lower_key
         && last.rule.key != last.rule.result
     {
@@ -633,8 +632,7 @@ pub(crate) fn generate_transformations(
             id: ids.next_id(),
             target: Some(last.id),
             rule: Rule {
-                effect_type: EffectType::MarkTransformation,
-                effect: Mark::Raw as u8,
+                effect: Effect::Mark(Mark::Raw),
                 key: '\0',
                 ..Default::default()
             },
@@ -650,7 +648,7 @@ pub(crate) fn generate_transformations(
             target: Some(target_id),
             is_upper_case,
         });
-        if applicable_rule.effect_type != EffectType::MarkTransformation {
+        if !applicable_rule.effect.is_mark() {
             return out;
         }
         let mut new_comp = comp.to_vec();
@@ -674,23 +672,22 @@ pub(crate) fn generate_transformations(
     // No target: ươ/ưo(i/c/ng) + o -> uô. The toneless form is reused by the
     // undo pass below.
     let toneless = flatten(comp, Mode::VIETNAMESE | Mode::TONELESS | Mode::LOWERCASE);
-    if REG_UH_O.is_match(&toneless) {
+    if toneless.contains("ưo") || toneless.contains("ươ") {
         let mut idx = Vec::new();
         let split = cvc_split(comp, &mut idx);
         let first_vowel = split
             .vo()
             .iter()
             .copied()
-            .find(|&i| comp[i].rule.effect_type == EffectType::Appending);
+            .find(|&i| comp[i].rule.effect.is_append());
         if let Some(vi) = first_vowel {
             let vowel0_id = comp[vi].id;
             let trans = Transformation {
                 id: ids.next_id(),
                 target: Some(vowel0_id),
                 rule: Rule {
-                    effect_type: EffectType::MarkTransformation,
                     key: '\0',
-                    effect: Mark::None as u8,
+                    effect: Effect::Mark(Mark::None),
                     ..Default::default()
                 },
                 is_upper_case: false,
@@ -787,8 +784,7 @@ pub(crate) fn refresh_last_tone_target(
         target: new_target,
         rule: Rule {
             key: '\0',
-            effect_type: EffectType::ToneTransformation,
-            effect: Tone::None as u8,
+            effect: Effect::Tone(Tone::None),
             ..Default::default()
         },
         is_upper_case: false,
@@ -935,7 +931,7 @@ mod tests {
         let (_, vo, lc) = ref_extract_cvc(comp);
         let vowels: Vec<Transformation> = vo
             .iter()
-            .filter(|t| t.rule.effect_type == EffectType::Appending)
+            .filter(|t| t.rule.effect.is_append())
             .cloned()
             .collect();
         let mark_mode = Mode::ENGLISH | Mode::LOWERCASE | Mode::TONELESS | Mode::MARKLESS;

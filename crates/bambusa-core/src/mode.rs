@@ -1,18 +1,25 @@
 use bitflags::bitflags;
 
 bitflags! {
-    /// Output mode flags controlling how a composition is flattened to text.
+    /// How a composition is rendered as text. With no flag set the text is
+    /// the composed Vietnamese ([`Mode::VIETNAMESE`]).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Mode: u32 {
-        const VIETNAMESE = 1 << 0;
-        const ENGLISH = 1 << 1;
-        const TONELESS = 1 << 2;
-        const MARKLESS = 1 << 3;
-        const LOWERCASE = 1 << 4;
-        const FULL_TEXT = 1 << 5;
-        const PUNCTUATION = 1 << 6;
-        const IN_REVERSE_ORDER = 1 << 7;
+        /// The keys as typed, with no composition applied. For
+        /// [`process_key`](crate::BambusaEngine::process_key), take the key
+        /// literally.
+        const ENGLISH = 1 << 0;
+        /// Leave tones off.
+        const TONELESS = 1 << 1;
+        /// Leave diacritical marks off.
+        const MARKLESS = 1 << 2;
+        const LOWERCASE = 1 << 3;
     }
+}
+
+impl Mode {
+    /// Composed Vietnamese: no rendering flag set.
+    pub const VIETNAMESE: Self = Self::empty();
 }
 
 bitflags! {
@@ -38,15 +45,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mode_bit_values() {
-        assert_eq!(Mode::VIETNAMESE.bits(), 1);
-        assert_eq!(Mode::ENGLISH.bits(), 2);
-        assert_eq!(Mode::TONELESS.bits(), 4);
-        assert_eq!(Mode::MARKLESS.bits(), 8);
-        assert_eq!(Mode::LOWERCASE.bits(), 16);
-        assert_eq!(Mode::FULL_TEXT.bits(), 32);
-        assert_eq!(Mode::PUNCTUATION.bits(), 64);
-        assert_eq!(Mode::IN_REVERSE_ORDER.bits(), 128);
+    fn vietnamese_is_the_absence_of_flags() {
+        assert!(Mode::VIETNAMESE.is_empty());
+        assert_eq!(Mode::VIETNAMESE | Mode::TONELESS, Mode::TONELESS);
+        assert!(!Mode::VIETNAMESE.contains(Mode::ENGLISH));
     }
 
     #[test]

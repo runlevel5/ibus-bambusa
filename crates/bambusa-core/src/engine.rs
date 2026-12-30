@@ -4,11 +4,10 @@ use crate::flatten::flatten;
 use crate::input_method::InputMethod;
 use crate::mode::{EngineFlags, Mode};
 use crate::transform::{
-    IdGen, Retarget, Transformation, break_composition, by_id, extract_last_syllable,
-    extract_last_word, extract_last_word_with_punctuation_marks, find_last_appending_trans,
-    find_target, generate_fallback_transformations, generate_transformations,
-    is_valid as composition_is_valid, matches_uoh_tail, new_appending_trans,
-    refresh_last_tone_target,
+    IdGen, Retarget, Transformation, break_composition, extract_last_syllable, extract_last_word,
+    extract_last_word_with_punctuation_marks, find_target, generate_fallback_transformations,
+    generate_transformations, is_valid as composition_is_valid, matches_uoh_tail,
+    new_appending_trans, refresh_last_tone_target,
 };
 use crate::unicode_tables::{can_process_key, to_lower};
 
@@ -43,23 +42,37 @@ impl BambusaEngine {
         self.flags
     }
 
-    /// Whether the last word is a valid (optionally fully complete) syllable.
-    pub fn is_valid(&self, input_is_full_complete: bool) -> bool {
-        let split = extract_last_word(&self.composition, &self.input_method.keys);
-        composition_is_valid(&self.composition[split..], input_is_full_complete)
+    /// Whether the last word could still become a valid Vietnamese syllable.
+    pub fn is_valid_so_far(&self) -> bool {
+        self.last_word_is_valid(false)
     }
 
-    /// The composed text under `mode` (last word, last syllable, or full text).
-    pub fn processed_string(&self, mode: Mode) -> String {
-        if mode.contains(Mode::FULL_TEXT) {
-            return flatten(&self.composition, mode);
-        }
-        if mode.contains(Mode::PUNCTUATION) {
-            let split = extract_last_word_with_punctuation_marks(&self.composition);
-            return flatten(&self.composition[split..], Mode::VIETNAMESE);
-        }
+    /// Whether the last word is a valid Vietnamese syllable as it stands.
+    pub fn is_valid_word(&self) -> bool {
+        self.last_word_is_valid(true)
+    }
+
+    fn last_word_is_valid(&self, complete: bool) -> bool {
+        let split = extract_last_word(&self.composition, &self.input_method.keys);
+        composition_is_valid(&self.composition[split..], complete)
+    }
+
+    /// The last word, rendered under `mode`.
+    pub fn last_word(&self, mode: Mode) -> String {
         let split = extract_last_word(&self.composition, &self.input_method.keys);
         flatten(&self.composition[split..], mode)
+    }
+
+    /// Everything since the last space, rendered under `mode`: the last word
+    /// together with any punctuation typed around it.
+    pub fn last_word_with_punctuation(&self, mode: Mode) -> String {
+        let split = extract_last_word_with_punctuation_marks(&self.composition);
+        flatten(&self.composition[split..], mode)
+    }
+
+    /// Everything typed since the last reset, rendered under `mode`.
+    pub fn full_text(&self, mode: Mode) -> String {
+        flatten(&self.composition, mode)
     }
 
     pub fn can_process_key(&self, key: char) -> bool {
@@ -81,65 +94,57 @@ impl BambusaEngine {
         let is_upper = key.is_uppercase();
         if mode.contains(Mode::ENGLISH) || !self.can_process_key(lower) {
             let trans = new_appending_trans(&mut self.ids, lower, is_upper);
-            if mode.contains(Mode::IN_REVERSE_ORDER) {
-                self.composition.insert(0, trans);
-            } else {
-                self.composition.push(trans);
-            }
+            self.composition.push(trans);
             return;
         }
         let comp = std::mem::take(&mut self.composition);
         self.composition = self.new_composition(comp, lower, is_upper);
     }
 
-    /// Restore the last word either to its raw keystrokes or by replaying them
-    /// through the Vietnamese composer.
-    pub fn restore_last_word(&mut self, to_vietnamese: bool) {
+    /// Restore the last word to its raw keystrokes, dropping every mark and
+    /// tone composed onto it.
+    pub fn restore_last_word(&mut self) {
         let split = extract_last_word(&self.composition, &self.input_method.keys);
-        let last_word = self.composition[split..].to_vec();
-        if last_word.is_empty() {
-            return;
-        }
-        let mut result = self.composition[..split].to_vec();
-        if to_vietnamese {
-            let mut rebuilt = Vec::new();
-            for trans in &last_word {
-                rebuilt = self.new_composition(rebuilt, trans.rule.key, trans.is_upper_case);
-            }
-            result.extend(rebuilt);
-        } else {
-            result.extend(break_composition(&mut self.ids, &last_word));
-        }
-        self.composition = result;
+        let last_word = self.composition.split_off(split);
+        let raw = break_composition(&mut self.ids, &last_word);
+        self.composition.extend(raw);
     }
 
-    /// Remove the last appended character and the effects attached to it.
-    pub fn remove_last_char(&mut self, refresh: bool) {
-        let Some(last_id) = find_last_appending_trans(&self.composition) else {
+    /// Remove the last character and the effects attached to it, then move
+    /// the tone to where it belongs in what is left.
+    pub fn remove_last_char(&mut self) {
+        self.remove_last(true);
+    }
+
+    /// Remove the last character and the effects attached to it, leaving the
+    /// tone where it is.
+    pub fn pop_last_char(&mut self) {
+        self.remove_last(false);
+    }
+
+    fn remove_last(&mut self, refresh_tone: bool) {
+        let Some(last) = self
+            .composition
+            .iter()
+            .rev()
+            .find(|t| t.rule.effect.is_append())
+        else {
             return;
         };
-        let last_key = by_id(&self.composition, last_id)
-            .expect("last appending trans is present")
-            .rule
-            .key;
+        let (last_id, last_key) = (last.id, last.rule.key);
         if !self.can_process_key(last_key) {
             self.composition.pop();
             return;
         }
         let split = extract_last_word(&self.composition, &self.input_method.keys);
-        let mut new_comb: Vec<Transformation> = self.composition[split..]
-            .iter()
-            .filter(|t| t.target != Some(last_id) && t.id != last_id)
-            .cloned()
-            .collect();
-        if refresh {
-            let (extra, retarget) = self.refresh_tone(&new_comb);
-            new_comb.extend(extra);
-            apply_retarget(&mut new_comb, retarget);
+        let mut word = self.composition.split_off(split);
+        word.retain(|t| t.id != last_id && t.target != Some(last_id));
+        if refresh_tone {
+            let (extra, retarget) = self.refresh_tone(&word);
+            word.extend(extra);
+            apply_retarget(&mut word, retarget);
         }
-        let mut result = self.composition[..split].to_vec();
-        result.extend(new_comb);
-        self.composition = result;
+        self.composition.append(&mut word);
     }
 
     fn new_composition(
@@ -251,7 +256,7 @@ mod tests {
     fn typed(im: &str, keys: &str) -> String {
         let mut e = engine(im);
         e.process_string(keys, Mode::VIETNAMESE);
-        e.processed_string(Mode::VIETNAMESE)
+        e.last_word(Mode::VIETNAMESE)
     }
 
     #[test]
@@ -272,23 +277,23 @@ mod tests {
     fn remove_last_char_undoes_effects() {
         let mut e = engine("Telex");
         e.process_string("vieejt", Mode::VIETNAMESE);
-        assert_eq!(e.processed_string(Mode::VIETNAMESE), "việt");
-        e.remove_last_char(true);
-        assert_eq!(e.processed_string(Mode::VIETNAMESE), "việ");
+        assert_eq!(e.last_word(Mode::VIETNAMESE), "việt");
+        e.remove_last_char();
+        assert_eq!(e.last_word(Mode::VIETNAMESE), "việ");
     }
 
     #[test]
     fn restore_last_word_to_raw() {
         let mut e = engine("Telex");
         e.process_string("dddd", Mode::VIETNAMESE);
-        e.restore_last_word(false);
-        assert_eq!(e.processed_string(Mode::FULL_TEXT | Mode::ENGLISH), "dddd");
+        e.restore_last_word();
+        assert_eq!(e.full_text(Mode::ENGLISH), "dddd");
     }
 
     #[test]
     fn english_mode_passes_through() {
         let mut e = engine("Telex");
         e.process_string("xin chao", Mode::ENGLISH);
-        assert_eq!(e.processed_string(Mode::FULL_TEXT), "xin chao");
+        assert_eq!(e.full_text(Mode::VIETNAMESE), "xin chao");
     }
 }
