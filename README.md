@@ -72,7 +72,7 @@ sudo dnf install ibus-bambusa
 
 ## Building from source
 
-Requires Rust 1.100.1 (pinned via `rust-toolchain.toml`) and IBus. Installing
+Requires Rust 1.100 or newer (1.101.0 is pinned via `rust-toolchain.toml`) and IBus. Installing
 additionally needs Meson and Ninja.
 
 ### Develop
