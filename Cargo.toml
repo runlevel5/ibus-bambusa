@@ -19,7 +19,6 @@ repository = "https://github.com/runlevel5/ibus-bambusa"
 
 [workspace.dependencies]
 bitflags = "2"
-regex = "1"
 serde = { version = "1", features = ["derive"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

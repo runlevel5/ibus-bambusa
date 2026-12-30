@@ -3,6 +3,7 @@
 
 use crate::flatten::flatten_indices_into;
 use crate::mode::Mode;
+use crate::rules::Mark;
 use crate::transform::Transformation;
 use crate::unicode_tables::add_mark_to_toneless_char;
 
@@ -69,7 +70,7 @@ fn lookup(seq: &[&str], input: &str, input_is_full: bool, input_is_complete: boo
             // `zip` stops after `input_len` pairs since `token_len >= input_len`,
             // so this checks `input` against the token's leading characters.
             let is_match = input.chars().zip(token.chars()).all(|(ic, cv)| {
-                ic == cv || (!input_is_complete && add_mark_to_toneless_char(cv, 0) == ic)
+                ic == cv || (!input_is_complete && add_mark_to_toneless_char(cv, Mark::None) == ic)
             });
             if is_match {
                 ret |= 1 << index;
@@ -182,7 +183,7 @@ fn is_valid_vc(vo_mask: u16, lc_mask: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{EffectType, Rule};
+    use crate::rules::Rule;
     use crate::transform::TransId;
 
     /// Append plain appending transformations for each char of `s` to `comp`,
@@ -197,7 +198,6 @@ mod tests {
                     key: c,
                     effect_on: c,
                     result: c,
-                    effect_type: EffectType::Appending,
                     ..Default::default()
                 },
                 target: None,

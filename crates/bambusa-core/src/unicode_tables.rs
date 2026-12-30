@@ -77,12 +77,13 @@ pub(crate) fn find_mark_position(chr: char) -> Option<usize> {
 }
 
 pub(crate) fn find_mark_from_char(chr: char) -> Option<Mark> {
-    find_mark_position(chr).map(|pos| Mark::try_from(pos as u8).expect("mark position is 0..=4"))
+    find_mark_position(chr).map(|pos| Mark::FAMILY_ORDER[pos])
 }
 
-pub(crate) fn add_mark_to_toneless_char(chr: char, mark: u8) -> char {
+pub(crate) fn add_mark_to_toneless_char(chr: char, mark: Mark) -> char {
     if let Some(s) = mark_family_str(chr)
-        && let Some(m) = s.chars().nth(mark as usize)
+        && let Some(slot) = Mark::FAMILY_ORDER.iter().position(|&m| m == mark)
+        && let Some(m) = s.chars().nth(slot)
         && m != '_'
     {
         return m;
@@ -90,11 +91,11 @@ pub(crate) fn add_mark_to_toneless_char(chr: char, mark: u8) -> char {
     chr
 }
 
-pub(crate) fn add_mark_to_char(chr: char, mark: u8) -> char {
+pub(crate) fn add_mark_to_char(chr: char, mark: Mark) -> char {
     let tone = find_tone_from_char(chr);
-    let toneless = add_tone_to_char(chr, 0);
+    let toneless = add_tone_to_char(chr, Tone::None);
     let marked = add_mark_to_toneless_char(toneless, mark);
-    add_tone_to_char(marked, tone as u8)
+    add_tone_to_char(marked, tone)
 }
 
 pub(crate) fn is_alpha(c: char) -> bool {
@@ -104,22 +105,15 @@ pub(crate) fn is_alpha(c: char) -> bool {
 pub(crate) fn find_tone_from_char(chr: char) -> Tone {
     match find_vowel_position(chr) {
         None => Tone::None,
-        Some(pos) => Tone::try_from((pos % 6) as u8).expect("tone index is 0..=5"),
+        Some(pos) => Tone::ALL[pos % 6],
     }
 }
 
-pub(crate) fn add_tone_to_char(chr: char, tone: u8) -> char {
+pub(crate) fn add_tone_to_char(chr: char, tone: Tone) -> char {
     match find_vowel_position(chr) {
-        Some(pos) => {
-            // Each vowel sits in a 6-entry tone group; the target is the same
-            // group's slot for `tone`. Clamp the tone and use a checked lookup so
-            // an out-of-range `effect` byte can never index out of bounds.
-            let base = pos - pos % 6;
-            VOWELS
-                .get(base + tone.min(5) as usize)
-                .copied()
-                .unwrap_or(chr)
-        }
+        // Each vowel sits in a 6-entry tone group; the target is the same
+        // group's slot for `tone`.
+        Some(pos) => VOWELS[pos - pos % 6 + tone as usize],
         None => chr,
     }
 }
@@ -138,7 +132,7 @@ pub(crate) fn is_vietnamese_rune(lower_key: char) -> bool {
     if find_tone_from_char(lower_key) != Tone::None {
         return true;
     }
-    lower_key != add_mark_to_toneless_char(lower_key, 0)
+    lower_key != add_mark_to_toneless_char(lower_key, Mark::None)
 }
 
 /// Whether `word` contains any Vietnamese-specific character.
@@ -169,8 +163,8 @@ mod tests {
     #[test]
     fn tone_arithmetic_stays_in_vowel_group() {
         // á (acute a) -> strip tone -> a -> add grave -> à
-        assert_eq!(add_tone_to_char('á', 0), 'a');
-        assert_eq!(add_tone_to_char('a', Tone::Grave as u8), 'à');
+        assert_eq!(add_tone_to_char('á', Tone::None), 'a');
+        assert_eq!(add_tone_to_char('a', Tone::Grave), 'à');
         assert_eq!(find_tone_from_char('ả'), Tone::Hook);
         assert_eq!(find_tone_from_char('z'), Tone::None);
     }
@@ -178,10 +172,10 @@ mod tests {
     #[test]
     fn mark_arithmetic_preserves_tone() {
         // add hat to 'a' -> 'â'; adding to a toned vowel keeps the tone.
-        assert_eq!(add_mark_to_char('a', Mark::Hat as u8), 'â');
-        assert_eq!(add_mark_to_char('á', Mark::Hat as u8), 'ấ');
-        assert_eq!(add_mark_to_char('o', Mark::Horn as u8), 'ơ');
-        assert_eq!(add_mark_to_char('d', Mark::Dash as u8), 'đ');
+        assert_eq!(add_mark_to_char('a', Mark::Hat), 'â');
+        assert_eq!(add_mark_to_char('á', Mark::Hat), 'ấ');
+        assert_eq!(add_mark_to_char('o', Mark::Horn), 'ơ');
+        assert_eq!(add_mark_to_char('d', Mark::Dash), 'đ');
     }
 
     #[test]
@@ -236,9 +230,9 @@ mod tests {
 
     #[test]
     fn tone_and_mark_identities() {
-        assert_eq!(add_tone_to_char('a', Tone::Dot as u8), 'ạ');
-        assert_eq!(add_tone_to_char('y', 0), 'y');
-        assert_eq!(add_mark_to_char('y', 0), 'y');
-        assert_eq!(add_mark_to_char('ạ', Mark::Breve as u8), 'ặ');
+        assert_eq!(add_tone_to_char('a', Tone::Dot), 'ạ');
+        assert_eq!(add_tone_to_char('y', Tone::None), 'y');
+        assert_eq!(add_mark_to_char('y', Mark::None), 'y');
+        assert_eq!(add_mark_to_char('ạ', Mark::Breve), 'ặ');
     }
 }

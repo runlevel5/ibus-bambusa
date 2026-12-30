@@ -42,7 +42,6 @@ name = "bambusa-core"
 version = "0.4.0"
 dependencies = [
  "bitflags",
- "regex",
 ]
 
 [[package]]

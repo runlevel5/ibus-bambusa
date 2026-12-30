@@ -1,7 +1,7 @@
 //! Reconstructing displayable text from a composition.
 
 use crate::mode::Mode;
-use crate::rules::{EffectType, Mark};
+use crate::rules::{Effect, Mark, Tone};
 use crate::transform::Transformation;
 use crate::unicode_tables::{add_mark_to_char, add_tone_to_char, to_lower, to_upper};
 
@@ -12,27 +12,21 @@ use crate::unicode_tables::{add_mark_to_char, add_tone_to_char, to_lower, to_upp
 /// (`key == '\0'`) never produce a character.
 #[inline]
 fn is_emitted(trans: &Transformation, english: bool) -> bool {
-    (english || trans.rule.effect_type == EffectType::Appending) && trans.rule.key != '\0'
+    (english || trans.rule.effect.is_append()) && trans.rule.key != '\0'
 }
 
 /// Fold a single effect transformation into `chr` if it targets `app`.
 #[inline]
 fn apply_effect(chr: char, app: &Transformation, effect_trans: &Transformation) -> char {
-    if effect_trans.rule.effect_type == EffectType::Appending || effect_trans.target != Some(app.id)
-    {
+    if effect_trans.target != Some(app.id) {
         return chr;
     }
-    let effect = &effect_trans.rule;
-    match effect.effect_type {
-        EffectType::MarkTransformation => {
-            if effect.effect == Mark::Raw as u8 {
-                app.rule.key
-            } else {
-                add_mark_to_char(chr, effect.effect)
-            }
-        }
-        EffectType::ToneTransformation => add_tone_to_char(chr, effect.effect),
-        _ => chr,
+    match effect_trans.rule.effect {
+        Effect::Append => chr,
+        // A raw mark undoes the key's own letter: show the key as typed.
+        Effect::Mark(Mark::Raw) => app.rule.key,
+        Effect::Mark(mark) => add_mark_to_char(chr, mark),
+        Effect::Tone(tone) => add_tone_to_char(chr, tone),
     }
 }
 
@@ -57,10 +51,10 @@ fn resolve_char(
     };
 
     if mode.contains(Mode::TONELESS) {
-        chr = add_tone_to_char(chr, 0);
+        chr = add_tone_to_char(chr, Tone::None);
     }
     if mode.contains(Mode::MARKLESS) {
-        chr = add_mark_to_char(chr, 0);
+        chr = add_mark_to_char(chr, Mark::None);
     }
     if mode.contains(Mode::LOWERCASE) {
         chr = to_lower(chr);
@@ -172,7 +166,7 @@ pub(crate) fn char_at(composition: &[Transformation], index: usize, mode: Mode) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{EffectType, Rule, Tone};
+    use crate::rules::{Effect, Rule, Tone};
     use crate::transform::TransId;
 
     fn appending(id: TransId, key: char, upper: bool) -> Transformation {
@@ -180,7 +174,6 @@ mod tests {
             id,
             rule: Rule {
                 key,
-                effect_type: EffectType::Appending,
                 effect_on: key,
                 result: key,
                 ..Default::default()
@@ -195,8 +188,7 @@ mod tests {
             id,
             rule: Rule {
                 key,
-                effect_type: EffectType::ToneTransformation,
-                effect: tone as u8,
+                effect: Effect::Tone(tone),
                 ..Default::default()
             },
             target: Some(target),

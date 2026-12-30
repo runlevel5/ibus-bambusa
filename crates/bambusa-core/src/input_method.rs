@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::parser::parse_rules;
-use crate::rules::{EffectType, Rule};
+use crate::rules::{Effect, Rule};
 
 /// A compiled input method: its rules plus the key classifications the engine
 /// needs at runtime.
@@ -278,9 +278,9 @@ pub fn build_input_method(name: &str, definition: &[(&str, &str)]) -> InputMetho
         im.keys.push(key);
     }
     for rule in &im.rules {
-        match rule.effect_type {
-            EffectType::Appending => im.appending_keys.push(rule.key),
-            EffectType::ToneTransformation => im.tone_keys.push(rule.key),
+        match rule.effect {
+            Effect::Append => im.appending_keys.push(rule.key),
+            Effect::Tone(_) => im.tone_keys.push(rule.key),
             _ => {}
         }
         im.rules_by_key
