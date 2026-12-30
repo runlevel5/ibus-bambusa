@@ -1,18 +1,32 @@
 //! The ibus-bambusa engine binary: connects to IBus and serves a factory whose
 //! engines compose Vietnamese in preedit mode.
 
-mod dict;
 mod engines;
 mod i18n;
 mod keysyms;
-mod macros;
 mod preedit;
 
-use bambusa_config::Config;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use bambusa_session::Dictionary;
 use ibus_zbus::{EngineHandler, Factory, address, consts};
 use preedit::PreeditHandler;
 
 const BUS_NAME: &str = "org.freedesktop.IBus.bambusa";
+
+/// The data directory the build installs into (Meson passes its `datadir`).
+const DATADIR: &str = match option_env!("BAMBUSA_DATADIR") {
+    Some(dir) => dir,
+    None => "/usr/share",
+};
+
+/// The installed word list for dictionary-based spell-check.
+fn dict_path() -> PathBuf {
+    [DATADIR, "ibus-bambusa", "vietnamese.cm.dict"]
+        .iter()
+        .collect()
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,12 +35,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let config = Config::load();
+    let config = bambusa_config::load();
+    // One lazily-loaded word list, shared by every engine instance.
+    let dictionary = Arc::new(Dictionary::from_path(dict_path()));
 
     let factory = Factory::new(move |engine_name| {
         let mut cfg = config.clone();
         cfg.input_method = engines::method_for_engine(engine_name).to_string();
-        Box::new(PreeditHandler::new(cfg)) as Box<dyn EngineHandler>
+        Box::new(PreeditHandler::new(cfg, dictionary.clone())) as Box<dyn EngineHandler>
     });
     // Serve the factory and claim the bus name as part of connecting, so the
     // factory is already in place when IBus sees the name appear.

@@ -1,6 +1,6 @@
 [package]
 name = "bambusa-config"
-description = "Shared configuration for the ibus-bambusa engine and its preferences GUI"
+description = "GSettings-backed configuration shared by the ibus-bambusa engine and its preferences GUI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,5 +10,5 @@ repository.workspace = true
 
 [dependencies]
 bambusa-core = { path = "../bambusa-core" }
-bitflags.workspace = true
+bambusa-session = { path = "../bambusa-session" }
 gio.workspace = true

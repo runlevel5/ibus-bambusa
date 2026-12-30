@@ -1,0 +1,13 @@
+[package]
+name = "bambusa-session"
+description = "Frontend-neutral Vietnamese typing session: preedit, commit, macros and spell-check on top of bambusa-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+bambusa-core = { path = "../bambusa-core" }
+bitflags.workspace = true

@@ -55,6 +55,8 @@ This is a Cargo workspace:
 | Crate | What it is |
 |-------|------------|
 | `bambusa-core` | The composition engine: keystrokes → Vietnamese text. Pure, no I/O. |
+| `bambusa-session` | The typing session on top of the core: preedit, commit, macros, spell-check. Frontend-neutral, no I/O beyond reading the word list. |
+| `bambusa-config` | GSettings-backed settings shared by the engine and the preferences GUI. |
 | `ibus-zbus` | Engine-side IBus binding on zbus. |
 | `ibus-bambusa` | The IBus engine binary. |
 

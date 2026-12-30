@@ -13,8 +13,11 @@ name = "ibus-engine-bambusa"
 path = "src/main.rs"
 
 [dependencies]
-bambusa-core = { path = "../bambusa-core" }
+bambusa-session = { path = "../bambusa-session" }
 bambusa-config = { path = "../bambusa-config" }
 ibus-zbus = { path = "../ibus-zbus" }
 zbus.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+bambusa-core = { path = "../bambusa-core" }

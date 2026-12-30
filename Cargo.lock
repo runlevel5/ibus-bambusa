@@ -33,7 +33,7 @@ name = "bambusa-config"
 version = "0.4.0"
 dependencies = [
  "bambusa-core",
- "bitflags",
+ "bambusa-session",
  "gio",
 ]
 
@@ -43,6 +43,14 @@ version = "0.4.0"
 dependencies = [
  "bitflags",
  "regex",
+]
+
+[[package]]
+name = "bambusa-session"
+version = "0.4.0"
+dependencies = [
+ "bambusa-core",
+ "bitflags",
 ]
 
 [[package]]
@@ -525,6 +533,7 @@ version = "0.4.0"
 dependencies = [
  "bambusa-config",
  "bambusa-core",
+ "bambusa-session",
  "ibus-zbus",
  "tokio",
  "zbus",

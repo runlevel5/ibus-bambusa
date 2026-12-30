@@ -1,10 +1,10 @@
 //! The `org.freedesktop.IBus.Engine` D-Bus interface and its backing actor.
 //!
 //! Incoming IBus method calls are async and may interleave; the engine logic
-//! and signal emission must stay strictly ordered (the forwarding modes depend
-//! on it). So the interface object only forwards each call as a [`Cmd`] over an
-//! mpsc channel to a single task that owns the handler and the signal emitter,
-//! processing one command to completion before the next.
+//! and signal emission must stay strictly ordered. So the interface object only
+//! forwards each call as a [`Cmd`] over an mpsc channel to a single task that
+//! owns the handler and the signal emitter, processing one command to
+//! completion before the next.
 
 use tokio::sync::{mpsc, oneshot};
 use zbus::Connection;

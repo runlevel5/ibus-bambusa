@@ -12,6 +12,7 @@ i18n = import('i18n')
 prefix = get_option('prefix')
 libexecdir = prefix / get_option('libexecdir')
 datadir = prefix / get_option('datadir')
+localedir = prefix / get_option('localedir')
 
 profile = get_option('buildtype') == 'debug' ? 'debug' : 'release'
 
@@ -32,6 +33,9 @@ custom_target(
         profile,
         'ibus-engine-bambusa',
     ],
+    # Where the engine finds its installed data (the word dictionary) and
+    # message catalogues.
+    env: {'BAMBUSA_DATADIR': datadir, 'BAMBUSA_LOCALEDIR': localedir},
 )
 
 # Build the preferences GUI binary (launched via the engine's <setup>).
@@ -51,6 +55,7 @@ custom_target(
         profile,
         'ibus-setup-bambusa',
     ],
+    env: {'BAMBUSA_LOCALEDIR': localedir},
 )
 
 subdir('data')

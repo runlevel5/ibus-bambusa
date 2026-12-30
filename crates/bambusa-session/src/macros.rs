@@ -1,5 +1,5 @@
 //! User-defined text macros: `shortcut -> expansion` pairs, expanded on a word
-//! break or Tab. The pairs come from GSettings (managed in the preferences GUI).
+//! break or Tab. The pairs come from the session's `Config`.
 //!
 //! With auto-capitalize on, keys are matched case-insensitively and the
 //! expansion follows the typed case.
