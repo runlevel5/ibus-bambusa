@@ -1,44 +1,32 @@
 //! Vietnamese character tables and the tone/mark arithmetic that operates on
 //! individual characters.
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
-
 use crate::rules::{Mark, Tone};
 
 /// Every Vietnamese vowel, grouped in runs of six: base vowel followed by its
 /// grave, acute, hook, tilde and dot variants. Tone arithmetic relies on this
 /// layout (`position % 6` is the tone, integer division selects the vowel).
-pub(crate) static VOWELS: LazyLock<Vec<char>> = LazyLock::new(|| {
-    "aàáảãạăằắẳẵặâầấẩẫậeèéẻẽẹêềếểễệiìíỉĩịoòóỏõọôồốổỗộơờớởỡợuùúủũụưừứửữựyỳýỷỹỵ"
-        .chars()
-        .collect()
-});
+#[rustfmt::skip]
+pub(crate) const VOWELS: [char; 72] = [
+    'a', 'à', 'á', 'ả', 'ã', 'ạ',
+    'ă', 'ằ', 'ắ', 'ẳ', 'ẵ', 'ặ',
+    'â', 'ầ', 'ấ', 'ẩ', 'ẫ', 'ậ',
+    'e', 'è', 'é', 'ẻ', 'ẽ', 'ẹ',
+    'ê', 'ề', 'ế', 'ể', 'ễ', 'ệ',
+    'i', 'ì', 'í', 'ỉ', 'ĩ', 'ị',
+    'o', 'ò', 'ó', 'ỏ', 'õ', 'ọ',
+    'ô', 'ồ', 'ố', 'ổ', 'ỗ', 'ộ',
+    'ơ', 'ờ', 'ớ', 'ở', 'ỡ', 'ợ',
+    'u', 'ù', 'ú', 'ủ', 'ũ', 'ụ',
+    'ư', 'ừ', 'ứ', 'ử', 'ữ', 'ự',
+    'y', 'ỳ', 'ý', 'ỷ', 'ỹ', 'ỵ',
+];
 
 /// Symbols that break a word boundary.
 pub(crate) const PUNCTUATION_MARKS: &[char] = &[
     ',', ';', ':', '.', '"', '\'', '!', '?', ' ', '<', '>', '=', '+', '-', '*', '/', '\\', '_',
     '~', '`', '@', '#', '$', '%', '^', '&', '(', ')', '{', '}', '[', ']', '|',
 ];
-
-/// For each markable character, the five-character family indexed by mark
-/// (none, hat, breve, horn, dash); `_` marks an absent slot.
-static MARKS_MAPS: LazyLock<HashMap<char, &'static str>> = LazyLock::new(|| {
-    HashMap::from([
-        ('a', "aâă__"),
-        ('â', "aâă__"),
-        ('ă', "aâă__"),
-        ('e', "eê___"),
-        ('ê', "eê___"),
-        ('o', "oô_ơ_"),
-        ('ô', "oô_ơ_"),
-        ('ơ', "oô_ơ_"),
-        ('u', "u__ư_"),
-        ('ư', "u__ư_"),
-        ('d', "d___đ"),
-        ('đ', "d___đ"),
-    ])
-});
 
 pub(crate) fn is_space(key: char) -> bool {
     key == ' '
@@ -53,15 +41,28 @@ pub fn is_word_break_symbol(key: char) -> bool {
 }
 
 pub(crate) fn is_vowel(chr: char) -> bool {
-    VOWELS.contains(&chr)
+    find_vowel_position(chr).is_some()
 }
 
 pub(crate) fn find_vowel_position(chr: char) -> Option<usize> {
+    // Most characters checked are plain consonants: skip the table for them.
+    if chr.is_ascii() && !matches!(chr, 'a' | 'e' | 'i' | 'o' | 'u' | 'y') {
+        return None;
+    }
     VOWELS.iter().position(|&v| v == chr)
 }
 
+/// For a markable character, its five-character family indexed by mark (none,
+/// hat, breve, horn, dash); `_` marks an absent slot.
 fn mark_family_str(chr: char) -> Option<&'static str> {
-    MARKS_MAPS.get(&chr).copied()
+    Some(match chr {
+        'a' | 'â' | 'ă' => "aâă__",
+        'e' | 'ê' => "eê___",
+        'o' | 'ô' | 'ơ' => "oô_ơ_",
+        'u' | 'ư' => "u__ư_",
+        'd' | 'đ' => "d___đ",
+        _ => return None,
+    })
 }
 
 pub(crate) fn get_mark_family(chr: char) -> Vec<char> {

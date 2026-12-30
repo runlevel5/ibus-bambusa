@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::flatten::{
-    first_char, flatten, flatten_appenders_into, flatten_indices_into, flatten_with_extra,
+    char_at, flatten, flatten_appenders_into, flatten_indices_into, flatten_with_extra,
 };
 use crate::mode::{EngineFlags, Mode};
 use crate::rules::{EffectType, Mark, Rule, Tone};
@@ -153,7 +153,7 @@ fn is_valid_buf(
     // The most recent tone must be compatible with the final consonant.
     for trans in comp.iter().rev() {
         if trans.rule.effect_type == EffectType::ToneTransformation {
-            let last_tone = Tone::try_from(trans.rule.effect).unwrap_or_default();
+            let last_tone = trans.rule.tone();
             if !tone_compatible_with_lc(comp, split.lc(), last_tone, buf) {
                 return false;
             }
@@ -438,39 +438,24 @@ fn attach_effects(group: &mut Vec<Transformation>, comp: &[Transformation]) {
 }
 
 /// Split index such that `comp[..n]` is everything before the last word and
-/// `comp[n..]` is the last word.
+/// `comp[n..]` is the last word: just past the last character that is neither
+/// a letter nor one of `effect_keys`.
 pub(crate) fn extract_last_word(comp: &[Transformation], effect_keys: &[char]) -> usize {
-    for i in (0..comp.len()).rev() {
-        let Some(c0) = first_char(
-            &comp[i..],
-            Mode::VIETNAMESE | Mode::LOWERCASE | Mode::TONELESS | Mode::MARKLESS,
-        ) else {
-            continue;
-        };
-        if !is_alpha(c0) && !effect_keys.contains(&c0) {
-            if i == comp.len() - 1 {
-                return comp.len();
-            }
-            return i + 1;
-        }
-    }
-    0
+    let mode = Mode::VIETNAMESE | Mode::LOWERCASE | Mode::TONELESS | Mode::MARKLESS;
+    (0..comp.len())
+        .rev()
+        .find(|&i| {
+            char_at(comp, i, mode).is_some_and(|c| !is_alpha(c) && !effect_keys.contains(&c))
+        })
+        .map_or(0, |i| i + 1)
 }
 
 /// Like [`extract_last_word`] but breaks only on a literal space.
 pub(crate) fn extract_last_word_with_punctuation_marks(comp: &[Transformation]) -> usize {
-    for i in (0..comp.len()).rev() {
-        let Some(c0) = first_char(&comp[i..], Mode::ENGLISH) else {
-            continue;
-        };
-        if is_space(c0) {
-            if i == comp.len() - 1 {
-                return comp.len();
-            }
-            return i + 1;
-        }
-    }
-    0
+    (0..comp.len())
+        .rev()
+        .find(|&i| char_at(comp, i, Mode::ENGLISH).is_some_and(is_space))
+        .map_or(0, |i| i + 1)
 }
 
 /// Split index isolating the last syllable: `comp[n..]` is the last syllable.
@@ -490,7 +475,7 @@ pub(crate) fn extract_last_syllable(comp: &[Transformation]) -> usize {
 
 /// `str` is the caller's `flatten(comp, VIETNAMESE)`, threaded in to avoid
 /// recomputing it.
-fn find_mark_target(comp: &[Transformation], rules: &[Rule], str: &str) -> (Option<TransId>, Rule) {
+fn find_mark_target(comp: &[Transformation], rules: &[Rule], str: &str) -> Option<(TransId, Rule)> {
     for i in (0..comp.len()).rev() {
         let trans = &comp[i];
         for rule in rules {
@@ -506,19 +491,22 @@ fn find_mark_target(comp: &[Transformation], rules: &[Rule], str: &str) -> (Opti
                 let mut probe = comp.to_vec();
                 probe.push(extra);
                 if is_valid(&probe, false) {
-                    return (Some(target), rule.clone());
+                    return Some((target, rule.clone()));
                 }
             }
         }
     }
-    (None, Rule::default())
+    None
 }
 
-fn find_target(
+/// The transformation `rules` (one key's rules) would target in `comp`, with
+/// the rule that applies: the first tone rule that changes the text, else a
+/// mark rule. `None` if the key has no effect here.
+pub(crate) fn find_target(
     comp: &[Transformation],
     rules: &[Rule],
     flags: EngineFlags,
-) -> (Option<TransId>, Rule) {
+) -> Option<(TransId, Rule)> {
     let str = flatten(comp, Mode::VIETNAMESE);
     for rule in rules {
         if rule.effect_type != EffectType::ToneTransformation {
@@ -529,7 +517,7 @@ fn find_target(
         if str == flatten_with_extra(comp, &extra, Mode::VIETNAMESE) {
             continue;
         }
-        if Tone::try_from(rule.effect).unwrap_or_default() == Tone::None
+        if rule.tone() == Tone::None
             && is_free(comp, target, EffectType::ToneTransformation)
             && target.is_some_and(|tid| {
                 by_id(comp, tid).is_some_and(|t| find_tone_from_char(t.rule.result) == Tone::None)
@@ -537,7 +525,7 @@ fn find_target(
         {
             target = None;
         }
-        return (target, rule.clone());
+        return target.map(|target| (target, rule.clone()));
     }
     find_mark_target(comp, rules, &str)
 }
@@ -545,7 +533,7 @@ fn find_target(
 /// Resolve the tone target for `rule` under the active flags.
 fn tone_target_for(comp: &[Transformation], rule: &Rule, flags: EngineFlags) -> Option<TransId> {
     if flags.contains(EngineFlags::FREE_TONE_MARKING) {
-        if has_valid_tone(comp, Tone::try_from(rule.effect).unwrap_or_default()) {
+        if has_valid_tone(comp, rule.tone()) {
             return find_tone_target(comp, flags.contains(EngineFlags::STD_TONE_STYLE));
         }
         None
@@ -655,8 +643,7 @@ pub(crate) fn generate_transformations(
         return out;
     }
 
-    let (target, applicable_rule) = find_target(comp, rules, flags);
-    if let Some(target_id) = target {
+    if let Some((target_id, applicable_rule)) = find_target(comp, rules, flags) {
         out.push(Transformation {
             id: ids.next_id(),
             rule: applicable_rule.clone(),
@@ -672,8 +659,7 @@ pub(crate) fn generate_transformations(
             return out;
         }
         // uow shortcut: a virtual Mark::Horn targeting 'u' or 'o'.
-        let (t2, mut virtual_rule) = find_target(&new_comp, rules, flags);
-        if let Some(t2_id) = t2 {
+        if let Some((t2_id, mut virtual_rule)) = find_target(&new_comp, rules, flags) {
             virtual_rule.key = '\0';
             out.push(Transformation {
                 id: ids.next_id(),
@@ -711,8 +697,7 @@ pub(crate) fn generate_transformations(
             };
             let mut probe = comp.to_vec();
             probe.push(trans.clone());
-            let (t, applicable_rule) = find_target(&probe, rules, flags);
-            if let Some(t_id) = t
+            if let Some((t_id, applicable_rule)) = find_target(&probe, rules, flags)
                 && t_id != vowel0_id
             {
                 out.push(trans);
@@ -817,15 +802,6 @@ pub(crate) fn refresh_last_tone_target(
         is_upper_case: false,
     });
     (out, Some((lt_id, new_target)))
-}
-
-/// Find the tone/mark target for a single key's rules (used by the uow shortcut).
-pub(crate) fn find_target_by_rules(
-    comp: &[Transformation],
-    rules: &[Rule],
-    flags: EngineFlags,
-) -> (Option<TransId>, Rule) {
-    find_target(comp, rules, flags)
 }
 
 #[cfg(test)]
