@@ -114,13 +114,20 @@ impl Session {
         encode(&self.config.output_charset, text)
     }
 
+    /// The last word, rendered under `mode`.
     fn processed(&self, mode: Mode) -> String {
-        self.engine.processed_string(mode)
+        self.engine.last_word(mode)
+    }
+
+    /// The text a macro key is matched against: everything since the last
+    /// space, as Vietnamese, since a macro key may contain punctuation.
+    fn macro_buffer(&self) -> String {
+        self.engine.last_word_with_punctuation(Mode::VIETNAMESE)
     }
 
     /// Whether any keystrokes are held in the composer.
     fn is_composing(&self) -> bool {
-        !self.processed(Mode::ENGLISH | Mode::FULL_TEXT).is_empty()
+        !self.engine.full_text(Mode::ENGLISH).is_empty()
     }
 
     /// What `event` means to the composer. This depends only on the key and
@@ -153,7 +160,7 @@ impl Session {
                 if !composing {
                     return PASS_THROUGH;
                 }
-                self.engine.remove_last_char(true);
+                self.engine.remove_last_char();
                 let word = self.word_text();
                 return (true, self.update_preedit(&word));
             }
@@ -203,7 +210,7 @@ impl Session {
             Some(Edit::Backspace) if composing => {
                 // The text in the client equals the word we last sent.
                 let before = self.word_text();
-                self.engine.remove_last_char(true);
+                self.engine.remove_last_char();
                 let after = self.word_text();
                 return (true, self.rewrite_client_text(&before, &after));
             }
@@ -230,7 +237,7 @@ impl Session {
     /// composed Vietnamese.
     fn word_text(&self) -> String {
         if self.flags().contains(SessionFlags::MACRO_ENABLED) {
-            return self.processed(Mode::PUNCTUATION);
+            return self.macro_buffer();
         }
         if self.shows_as_english() {
             return self.processed(Mode::ENGLISH);
@@ -290,7 +297,7 @@ impl Session {
         if !f.contains(SessionFlags::SPELL_CHECK_WITH_RULES) {
             return false;
         }
-        !self.engine.is_valid(false)
+        !self.engine.is_valid_so_far()
     }
 
     /// The end-of-word check: whether the finished word is not Vietnamese and
@@ -312,7 +319,7 @@ impl Session {
         if with_dicts && !self.dictionary.is_empty() {
             !self.dictionary.contains(&word)
         } else if with_dicts || f.contains(SessionFlags::SPELL_CHECK_WITH_RULES) {
-            !self.engine.is_valid(true)
+            !self.engine.is_valid_word()
         } else {
             false
         }
@@ -409,7 +416,7 @@ impl Session {
     /// Mark a word boundary in the composer after a literal bracket key, so
     /// the next key starts a new word.
     fn start_new_word(&mut self) {
-        self.engine.remove_last_char(false);
+        self.engine.pop_last_char();
         self.engine.process_key(' ', Mode::ENGLISH);
     }
 
@@ -418,7 +425,7 @@ impl Session {
         if !self.flags().contains(SessionFlags::MACRO_ENABLED) {
             return None;
         }
-        self.macros.expand(&self.processed(Mode::PUNCTUATION))
+        self.macros.expand(&self.macro_buffer())
     }
 
     /// End the word on a key the composer can't take. Returns the text to
@@ -426,8 +433,8 @@ impl Session {
     /// followed by the key, if it types anything.
     fn end_word(&mut self, typed: Typed, before: &str) -> String {
         let mut text = if has_any_vietnamese_rune(before) && self.is_not_vietnamese() {
-            self.engine.restore_last_word(false);
-            self.processed(Mode::PUNCTUATION)
+            self.engine.restore_last_word();
+            self.macro_buffer()
         } else {
             before.to_string()
         };
