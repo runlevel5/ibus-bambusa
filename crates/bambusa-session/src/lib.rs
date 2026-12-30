@@ -22,6 +22,6 @@ mod session;
 pub use action::Action;
 pub use config::Config;
 pub use dict::Dictionary;
-pub use flags::{IBFlags, InputMode};
+pub use flags::{InputMode, SessionFlags};
 pub use key::{KeyEvent, Modifiers, keysyms};
 pub use session::Session;

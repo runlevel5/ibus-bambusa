@@ -27,7 +27,7 @@ bitflags! {
     /// Feature flags. Bit positions match the original engine so stored configs
     /// decode unchanged (deprecated bits are left as gaps).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct IBFlags: u32 {
+    pub struct SessionFlags: u32 {
         const AUTO_COMMIT_VN_NOT_MATCH = 1 << 0;
         const MACRO_ENABLED = 1 << 1;
         const SPELL_CHECK_ENABLED = 1 << 4;
@@ -44,7 +44,7 @@ bitflags! {
     }
 }
 
-impl IBFlags {
+impl SessionFlags {
     /// The default feature set (`IBstdFlags`).
     pub const STD: Self = Self::SPELL_CHECK_ENABLED
         .union(Self::SPELL_CHECK_WITH_RULES)
@@ -73,6 +73,6 @@ mod tests {
     fn std_flags_bits() {
         // Same numeric value the original engine's IBstdFlags resolves to.
         let expected = (1 << 4) | (1 << 8) | (1 << 5) | (1 << 6) | (1 << 15) | (1 << 7) | (1 << 20);
-        assert_eq!(IBFlags::STD.bits(), expected);
+        assert_eq!(SessionFlags::STD.bits(), expected);
     }
 }

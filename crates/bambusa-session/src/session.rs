@@ -11,7 +11,7 @@ use bambusa_core::{
 use crate::action::Action;
 use crate::config::Config;
 use crate::dict::Dictionary;
-use crate::flags::{IBFlags, InputMode};
+use crate::flags::{InputMode, SessionFlags};
 use crate::key::{KeyEvent, Modifiers, keysyms};
 use crate::macros::MacroTable;
 
@@ -78,7 +78,7 @@ impl Session {
         let composing = self.is_composing();
         // Don't swallow special characters when there's nothing composed
         // (workaround for browser address bars and spreadsheets).
-        if !typed.composable && !composing && !self.flags().contains(IBFlags::MACRO_ENABLED) {
+        if !typed.composable && !composing && !self.flags().contains(SessionFlags::MACRO_ENABLED) {
             return PASS_THROUGH;
         }
         // With Control/Alt/Super held, Backspace and Tab are shortcuts (delete
@@ -106,8 +106,8 @@ impl Session {
         vec![Action::HidePreedit]
     }
 
-    fn flags(&self) -> IBFlags {
-        self.config.ib_flags
+    fn flags(&self) -> SessionFlags {
+        self.config.flags
     }
 
     fn encode_text(&self, text: &str) -> String {
@@ -177,12 +177,12 @@ impl Session {
             // A key that types something is committed before the preedit is
             // hidden; some clients (e.g. FB Messenger) need that order for
             // every commit, or the first word is lost.
-            let order = if produced_text || self.flags().contains(IBFlags::WORKAROUND_FB_MESSENGER)
-            {
-                CommitOrder::CommitFirst
-            } else {
-                CommitOrder::HideFirst
-            };
+            let order =
+                if produced_text || self.flags().contains(SessionFlags::WORKAROUND_FB_MESSENGER) {
+                    CommitOrder::CommitFirst
+                } else {
+                    CommitOrder::HideFirst
+                };
             self.commit_and_reset(&text, order)
         } else {
             self.update_preedit(&text)
@@ -229,7 +229,7 @@ impl Session {
     /// on, the raw keystrokes when it does not look Vietnamese, otherwise the
     /// composed Vietnamese.
     fn word_text(&self) -> String {
-        if self.flags().contains(IBFlags::MACRO_ENABLED) {
+        if self.flags().contains(SessionFlags::MACRO_ENABLED) {
             return self.processed(Mode::PUNCTUATION);
         }
         if self.shows_as_english() {
@@ -258,7 +258,9 @@ impl Session {
     /// words is on and there is a word to check.
     fn spell_check_subject(&self) -> Option<String> {
         let f = self.flags();
-        if !f.contains(IBFlags::AUTO_NON_VN_RESTORE) || !f.contains(IBFlags::SPELL_CHECK_ENABLED) {
+        if !f.contains(SessionFlags::AUTO_NON_VN_RESTORE)
+            || !f.contains(SessionFlags::SPELL_CHECK_ENABLED)
+        {
             return None;
         }
         let word = self.processed(Mode::VIETNAMESE | Mode::LOWERCASE);
@@ -274,7 +276,7 @@ impl Session {
         };
         let f = self.flags();
         // Allow "dd" even outside a Vietnamese word — it's common in abbreviations.
-        if f.contains(IBFlags::DD_FREE_STYLE)
+        if f.contains(SessionFlags::DD_FREE_STYLE)
             && !has_any_vietnamese_vowel(&word)
             && (word.ends_with('d') || word.contains('đ'))
         {
@@ -285,7 +287,7 @@ impl Session {
         }
         // While typing, validity is rule-based only — the dictionary needs a
         // complete word, so it is consulted when the word ends.
-        if !f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
+        if !f.contains(SessionFlags::SPELL_CHECK_WITH_RULES) {
             return false;
         }
         !self.engine.is_valid(false)
@@ -298,7 +300,7 @@ impl Session {
             return false;
         };
         let f = self.flags();
-        if f.contains(IBFlags::DD_FREE_STYLE) && word.contains('đ') {
+        if f.contains(SessionFlags::DD_FREE_STYLE) && word.contains('đ') {
             return false;
         }
         // The dictionary takes precedence: when enabled, a word must be a known
@@ -306,10 +308,10 @@ impl Session {
         // enabled, rule validation decides; with neither, nothing is restored.
         // A dictionary with no words (e.g. the file is missing) cannot judge
         // anything, so the rules stand in for it.
-        let with_dicts = f.contains(IBFlags::SPELL_CHECK_WITH_DICTS);
+        let with_dicts = f.contains(SessionFlags::SPELL_CHECK_WITH_DICTS);
         if with_dicts && !self.dictionary.is_empty() {
             !self.dictionary.contains(&word)
-        } else if with_dicts || f.contains(IBFlags::SPELL_CHECK_WITH_RULES) {
+        } else if with_dicts || f.contains(SessionFlags::SPELL_CHECK_WITH_RULES) {
             !self.engine.is_valid(true)
         } else {
             false
@@ -388,7 +390,7 @@ impl Session {
         let before = before.unwrap_or_else(|| self.word_text());
         // A key the composer can't take: keep buffering while the text is still
         // the start of a macro key, and expand once it is a whole one.
-        if self.flags().contains(IBFlags::MACRO_ENABLED) {
+        if self.flags().contains(SessionFlags::MACRO_ENABLED) {
             if let Some(key) = typed.text {
                 let buffered = format!("{before}{key}");
                 if self.macros.has_prefix(&buffered) {
@@ -413,7 +415,7 @@ impl Session {
 
     /// The macro expansion for the current buffer, if it is a whole macro key.
     fn macro_expansion(&self) -> Option<String> {
-        if !self.flags().contains(IBFlags::MACRO_ENABLED) {
+        if !self.flags().contains(SessionFlags::MACRO_ENABLED) {
             return None;
         }
         self.macros.expand(&self.processed(Mode::PUNCTUATION))
@@ -437,16 +439,13 @@ impl Session {
     }
 
     fn update_preedit(&self, text: &str) -> Vec<Action> {
-        let encoded = self.encode_text(text);
-        let len = encoded.chars().count() as u32;
-        if len == 0 {
+        let text = self.encode_text(text);
+        if text.is_empty() {
             return vec![Action::HidePreedit];
         }
         vec![Action::UpdatePreedit {
-            text: encoded,
-            cursor_pos: len,
-            visible: true,
-            underline: !self.flags().contains(IBFlags::NO_UNDERLINE),
+            text,
+            underline: !self.flags().contains(SessionFlags::NO_UNDERLINE),
         }]
     }
 
@@ -549,8 +548,8 @@ fn build_engine(config: &Config) -> BambusaEngine {
 /// Build the macro table for a config: the configured pairs when macros are
 /// enabled, otherwise empty (auto-capitalize is preserved either way).
 fn build_macros(config: &Config) -> MacroTable {
-    let auto_cap = config.ib_flags.contains(IBFlags::AUTO_CAPITALIZE_MACRO);
-    if config.ib_flags.contains(IBFlags::MACRO_ENABLED) {
+    let auto_cap = config.flags.contains(SessionFlags::AUTO_CAPITALIZE_MACRO);
+    if config.flags.contains(SessionFlags::MACRO_ENABLED) {
         MacroTable::from_entries(&config.macros, auto_cap)
     } else {
         MacroTable::empty(auto_cap)
@@ -670,7 +669,7 @@ mod tests {
         assert_eq!(preedit_of(&actions_on), Some("tools"));
 
         let cfg = Config {
-            ib_flags: IBFlags::STD.difference(IBFlags::SPELL_CHECK_ENABLED),
+            flags: SessionFlags::STD.difference(SessionFlags::SPELL_CHECK_ENABLED),
             ..Config::default()
         };
         let actions_off = type_keys(&mut session_with(cfg), "tools");
@@ -680,7 +679,7 @@ mod tests {
     #[test]
     fn dictionary_decides_at_commit_when_enabled() {
         let cfg = Config {
-            ib_flags: IBFlags::STD | IBFlags::SPELL_CHECK_WITH_DICTS,
+            flags: SessionFlags::STD | SessionFlags::SPELL_CHECK_WITH_DICTS,
             ..Config::default()
         };
 
@@ -701,7 +700,7 @@ mod tests {
     #[test]
     fn empty_dictionary_falls_back_to_rules() {
         let mut s = session_with(Config {
-            ib_flags: IBFlags::STD | IBFlags::SPELL_CHECK_WITH_DICTS,
+            flags: SessionFlags::STD | SessionFlags::SPELL_CHECK_WITH_DICTS,
             ..Config::default()
         });
         type_keys(&mut s, "vieejt");
@@ -711,10 +710,10 @@ mod tests {
 
     #[test]
     fn empty_dictionary_falls_back_to_rules_even_when_rules_are_off() {
-        let mut flags = IBFlags::STD | IBFlags::SPELL_CHECK_WITH_DICTS;
-        flags.remove(IBFlags::SPELL_CHECK_WITH_RULES);
+        let mut flags = SessionFlags::STD | SessionFlags::SPELL_CHECK_WITH_DICTS;
+        flags.remove(SessionFlags::SPELL_CHECK_WITH_RULES);
         let mut s = session_with(Config {
-            ib_flags: flags,
+            flags,
             ..Config::default()
         });
         type_keys(&mut s, "toolsf");
@@ -753,8 +752,8 @@ mod tests {
     #[test]
     fn macro_expands_on_word_break() {
         let cfg = Config {
-            ib_flags: (IBFlags::STD | IBFlags::MACRO_ENABLED)
-                .difference(IBFlags::AUTO_CAPITALIZE_MACRO),
+            flags: (SessionFlags::STD | SessionFlags::MACRO_ENABLED)
+                .difference(SessionFlags::AUTO_CAPITALIZE_MACRO),
             ..Config::default()
         };
         let mut s = session_with(cfg);
@@ -767,7 +766,7 @@ mod tests {
     #[test]
     fn macro_auto_capitalizes_to_match_the_key() {
         let cfg = Config {
-            ib_flags: IBFlags::STD | IBFlags::MACRO_ENABLED, // STD has AUTO_CAPITALIZE_MACRO
+            flags: SessionFlags::STD | SessionFlags::MACRO_ENABLED, // STD has AUTO_CAPITALIZE_MACRO
             ..Config::default()
         };
         let mut s = session_with(cfg);
@@ -782,7 +781,7 @@ mod tests {
         let mut s = session();
         let _ = s.set_config(Config {
             input_method: "VNI".to_string(),
-            ib_flags: IBFlags::STD | IBFlags::MACRO_ENABLED,
+            flags: SessionFlags::STD | SessionFlags::MACRO_ENABLED,
             macros: vec![("vn".to_string(), "Vietnam".to_string())],
             ..Config::default()
         });

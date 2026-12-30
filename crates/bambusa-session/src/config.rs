@@ -3,10 +3,10 @@
 
 use bambusa_core::EngineFlags;
 
-use crate::flags::{IBFlags, InputMode};
+use crate::flags::{InputMode, SessionFlags};
 
 /// Runtime configuration for a session.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Selected input method name (e.g. `"Telex"`).
     pub input_method: String,
@@ -15,7 +15,7 @@ pub struct Config {
     /// Core composition flags (tone marking / auto-correct).
     pub engine_flags: EngineFlags,
     /// Session feature flags.
-    pub ib_flags: IBFlags,
+    pub flags: SessionFlags,
     /// The single global input mode.
     pub input_mode: InputMode,
     /// Text macros as `(shortcut, expansion)` pairs.
@@ -28,7 +28,7 @@ impl Default for Config {
             input_method: "Telex".to_string(),
             output_charset: "Unicode".to_string(),
             engine_flags: EngineFlags::STD,
-            ib_flags: IBFlags::STD,
+            flags: SessionFlags::STD,
             input_mode: InputMode::Preedit,
             macros: Vec::new(),
         }
