@@ -172,6 +172,12 @@ msgstr ""
 msgid "Could not read the file."
 msgstr ""
 
+msgid "Export failed"
+msgstr ""
+
+msgid "Could not write the file."
+msgstr ""
+
 msgid "This file is not a valid macro list — each line must be in the “shortcut:expansion” format."
 msgstr ""
 
