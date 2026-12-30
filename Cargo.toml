@@ -7,6 +7,7 @@ members = [
     "crates/ibus-zbus",
     "crates/ibus-bambusa",
     "crates/ibus-bambusa-setup",
+    "crates/cosmic-bambusa",
 ]
 
 [workspace.package]

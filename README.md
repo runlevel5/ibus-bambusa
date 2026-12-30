@@ -59,6 +59,7 @@ This is a Cargo workspace:
 | `bambusa-config` | GSettings-backed settings shared by the engine and the preferences GUI. |
 | `ibus-zbus` | Engine-side IBus binding on zbus. |
 | `ibus-bambusa` | The IBus engine binary. |
+| `cosmic-bambusa` | Experimental Wayland input method for COSMIC, without IBus. |
 
 ## Installation
 
@@ -92,6 +93,20 @@ meson compile -C builddir
 sudo meson install -C builddir
 ibus restart
 ```
+
+### COSMIC (experimental)
+
+`cosmic-bambusa` talks to the compositor directly through `input-method-v2`,
+so it needs no IBus. It is not installed by Meson yet; build and run it from a
+terminal inside a COSMIC session (needs the libxkbcommon development files):
+
+```sh
+cargo build --release -p cosmic-bambusa
+target/release/cosmic-bambusa --input-method Telex
+```
+
+It reads the same settings as the IBus engine. A word still being typed is
+lost when the focus moves to another text field.
 
 ## License
 
