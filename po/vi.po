@@ -5,7 +5,11 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: ibus-bambusa\n"
-"Report-Msgid-Bugs-To: \n"
+"Report-Msgid-Bugs-To: https://github.com/runlevel5/ibus-bambusa/issues\n"
+"POT-Creation-Date: 2026-12-30 00:00+0000\n"
+"PO-Revision-Date: 2026-12-30 00:00+0000\n"
+"Last-Translator: Trung Lê\n"
+"Language-Team: Vietnamese\n"
 "Language: vi\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -170,6 +174,12 @@ msgstr "Nhập thất bại"
 
 msgid "Could not read the file."
 msgstr "Không thể đọc tệp."
+
+msgid "Export failed"
+msgstr "Xuất thất bại"
+
+msgid "Could not write the file."
+msgstr "Không thể ghi tệp."
 
 msgid "This file is not a valid macro list — each line must be in the “shortcut:expansion” format."
 msgstr "Tệp này không phải là danh sách macro hợp lệ — mỗi dòng phải có dạng “chữ tắt:nội dung”."

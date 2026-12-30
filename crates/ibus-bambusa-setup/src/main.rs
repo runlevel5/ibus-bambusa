@@ -5,7 +5,6 @@
 //! key immediately; the engine picks it up on the next focus.
 
 use std::cell::RefCell;
-use std::fmt::Write as _;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -696,7 +695,11 @@ fn open_macro_editor(settings: &Settings, parent: Option<&gtk::Window>) {
                 let Ok(file) = res else { return };
                 let Some(path) = file.path() else { return };
                 let Ok(content) = std::fs::read_to_string(&path) else {
-                    show_import_error(&cb_window, &gettext("Could not read the file."));
+                    show_error(
+                        &cb_window,
+                        &gettext("Import failed"),
+                        &gettext("Could not read the file."),
+                    );
                     return;
                 };
                 match parse_macro_file(&content) {
@@ -717,7 +720,7 @@ fn open_macro_editor(settings: &Settings, parent: Option<&gtk::Window>) {
                         (ensure_trailing.borrow())();
                         (update_remove.borrow())();
                     }
-                    Err(message) => show_import_error(&cb_window, &message),
+                    Err(message) => show_error(&cb_window, &gettext("Import failed"), &message),
                 }
             });
         }
@@ -731,19 +734,17 @@ fn open_macro_editor(settings: &Settings, parent: Option<&gtk::Window>) {
                 .initial_name("macro.text")
                 .build();
             let rows = rows.clone();
+            let cb_window = window.clone();
             dialog.save(Some(&window), gtk::gio::Cancellable::NONE, move |res| {
-                if let Ok(file) = res
-                    && let Some(path) = file.path()
-                {
-                    let mut out = String::new();
-                    for (_, key, value) in rows.borrow().iter() {
-                        let key = key.text();
-                        let key = key.trim();
-                        if !key.is_empty() {
-                            let _ = writeln!(out, "{key}:{}", value.text().trim());
-                        }
-                    }
-                    let _ = std::fs::write(path, out);
+                // res is Err when the user cancels the picker — nothing to do.
+                let Ok(file) = res else { return };
+                let Some(path) = file.path() else { return };
+                if std::fs::write(path, macro_file(&collect_pairs(&rows))).is_err() {
+                    show_error(
+                        &cb_window,
+                        &gettext("Export failed"),
+                        &gettext("Could not write the file."),
+                    );
                 }
             });
         }
@@ -753,16 +754,7 @@ fn open_macro_editor(settings: &Settings, parent: Option<&gtk::Window>) {
         let settings = settings.clone();
         let rows = rows.clone();
         move |_| {
-            let pairs: Vec<(String, String)> = rows
-                .borrow()
-                .iter()
-                .filter_map(|(_, key, value)| {
-                    let key = key.text().trim().to_string();
-                    let value = value.text().trim().to_string();
-                    (!key.is_empty() && !value.is_empty()).then_some((key, value))
-                })
-                .collect();
-            write_macros(&settings, &pairs);
+            write_macros(&settings, &collect_pairs(&rows));
             glib::Propagation::Proceed
         }
     });
@@ -827,6 +819,25 @@ fn open_macro_editor(settings: &Settings, parent: Option<&gtk::Window>) {
     window.present();
 }
 
+/// The complete macros in the editor: rows with both a shortcut and an
+/// expansion, trimmed. Half-filled rows are left out, here as on import.
+fn collect_pairs(rows: &MacroRows) -> Vec<(String, String)> {
+    rows.borrow()
+        .iter()
+        .filter_map(|(_, key, value)| {
+            let key = key.text().trim().to_string();
+            let value = value.text().trim().to_string();
+            (!key.is_empty() && !value.is_empty()).then_some((key, value))
+        })
+        .collect()
+}
+
+/// The macro file for `pairs`: one `shortcut:expansion` per line, the format
+/// [`parse_macro_file`] reads back.
+fn macro_file(pairs: &[(String, String)]) -> String {
+    pairs.iter().map(|(k, v)| format!("{k}:{v}\n")).collect()
+}
+
 /// Read the macros from GSettings as `(shortcut, expansion)` pairs.
 fn parse_macros(settings: &Settings) -> Vec<(String, String)> {
     settings
@@ -882,10 +893,9 @@ fn parse_macro_file(content: &str) -> Result<Vec<(String, String)>, String> {
     Ok(pairs)
 }
 
-/// Show a modal error dialog for a failed macro import.
-fn show_import_error(parent: &impl IsA<gtk::Window>, message: &str) {
-    let heading = gettext("Import failed");
-    let dialog = adw::MessageDialog::new(Some(parent), Some(heading.as_str()), Some(message));
+/// Show a modal error dialog for a failed macro import or export.
+fn show_error(parent: &impl IsA<gtk::Window>, heading: &str, message: &str) {
+    let dialog = adw::MessageDialog::new(Some(parent), Some(heading), Some(message));
     dialog.add_response("ok", &gettext("OK"));
     dialog.present();
 }
@@ -924,7 +934,7 @@ fn add_switch(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_macro_file;
+    use super::{macro_file, parse_macro_file};
 
     #[test]
     fn parses_a_valid_file() {
@@ -948,6 +958,15 @@ mod tests {
     fn rejects_empty_shortcut_or_expansion() {
         assert!(parse_macro_file(":value").is_err());
         assert!(parse_macro_file("key:").is_err());
+    }
+
+    #[test]
+    fn exported_file_imports_back() {
+        let pairs = vec![
+            ("vn".to_string(), "Việt Nam".to_string()),
+            ("url".to_string(), "https://example.org".to_string()),
+        ];
+        assert_eq!(parse_macro_file(&macro_file(&pairs)), Ok(pairs));
     }
 
     #[test]

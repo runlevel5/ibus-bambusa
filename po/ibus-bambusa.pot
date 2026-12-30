@@ -6,7 +6,11 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: ibus-bambusa\n"
-"Report-Msgid-Bugs-To: \n"
+"Report-Msgid-Bugs-To: https://github.com/runlevel5/ibus-bambusa/issues\n"
+"POT-Creation-Date: 2026-12-30 00:00+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -170,6 +174,12 @@ msgid "Import failed"
 msgstr ""
 
 msgid "Could not read the file."
+msgstr ""
+
+msgid "Export failed"
+msgstr ""
+
+msgid "Could not write the file."
 msgstr ""
 
 msgid "This file is not a valid macro list — each line must be in the “shortcut:expansion” format."
