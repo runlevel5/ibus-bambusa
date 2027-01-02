@@ -1,0 +1,20 @@
+[package]
+name = "cosmic-bambusa"
+description = "Vietnamese input method for COSMIC and other Wayland compositors that speak input-method-v2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+bambusa-core = { path = "../bambusa-core" }
+bambusa-session = { path = "../bambusa-session" }
+bambusa-config = { path = "../bambusa-config" }
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+xkbcommon = { version = "0.9", default-features = false }
